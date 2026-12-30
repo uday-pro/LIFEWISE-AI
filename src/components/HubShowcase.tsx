@@ -247,39 +247,37 @@ export const HubShowcase: React.FC = () => {
         createPortal(
           <>
             <div
-              className="md:hidden z-[35]"
+              className="md:hidden z-30"
               style={{
                 position: 'fixed',
                 top: '50%',
                 transform: 'translateY(-50%)',
-                left: 'max(6px, env(safe-area-inset-left))',
+                left: 'max(4px, env(safe-area-inset-left))',
               }}
             >
               <button
                 type="button"
                 onClick={() => navigateStep(-1)}
                 aria-label="Previous Hub"
-                style={{ touchAction: 'manipulation' }}
-                className="w-9 h-9 rounded-full border border-white/25 bg-black/45 active:bg-black/70 active:scale-95 backdrop-blur-md flex items-center justify-center text-white shadow-[0_8px_24px_rgba(0,0,0,0.45)] cursor-pointer transition-transform"
+                className="w-9 h-9 rounded-full border border-white/25 bg-black/40 active:bg-black/65 active:scale-95 backdrop-blur-md flex items-center justify-center text-white shadow-[0_8px_24px_rgba(0,0,0,0.45)] cursor-pointer transition-transform"
               >
                 <ChevronLeft className="w-4 h-4" />
               </button>
             </div>
             <div
-              className="md:hidden z-[35]"
+              className="md:hidden z-30"
               style={{
                 position: 'fixed',
                 top: '50%',
                 transform: 'translateY(-50%)',
-                right: 'max(6px, env(safe-area-inset-right))',
+                right: 'max(4px, env(safe-area-inset-right))',
               }}
             >
               <button
                 type="button"
                 onClick={() => navigateStep(1)}
                 aria-label="Next Hub"
-                style={{ touchAction: 'manipulation' }}
-                className="w-9 h-9 rounded-full border border-white/25 bg-black/45 active:bg-black/70 active:scale-95 backdrop-blur-md flex items-center justify-center text-white shadow-[0_8px_24px_rgba(0,0,0,0.45)] cursor-pointer transition-transform"
+                className="w-9 h-9 rounded-full border border-white/25 bg-black/40 active:bg-black/65 active:scale-95 backdrop-blur-md flex items-center justify-center text-white shadow-[0_8px_24px_rgba(0,0,0,0.45)] cursor-pointer transition-transform"
               >
                 <ChevronRight className="w-4 h-4" />
               </button>

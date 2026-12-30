@@ -18,7 +18,7 @@ import {
   Plus,
   RefreshCw,
   Send,
-  ShieldCheck,
+  ShieldAlert,
   Sparkles,
   Users,
   Utensils,
@@ -26,15 +26,6 @@ import {
 import { useApp } from '../contexts/AppContext';
 import { supabase } from '../lib/supabase';
 import { callLifewiseAI, isAIConfigured } from '../services/aiService';
-import {
-  COOKING_UI,
-  CUISINE_LABEL_MAP,
-  DISH_LABEL_MAP,
-  buildCookingPrompt,
-  buildCookingSystemInstruction,
-  buildFollowUpSystemInstruction,
-  matchesTargetLanguage,
-} from '../services/cookingLanguage';
 import type { LanguageCode } from '../types';
 import { LifewiseRobot } from '../components/LifewiseRobot';
 import { ConfigNoticeBanner } from '../components/ConfigNoticeBanner';
@@ -68,18 +59,20 @@ interface GeneratedRecipe {
   dishName: string;
   cuisine: string;
   diet: 'Vegetarian' | 'Non-Vegetarian';
+  dietLabel?: string;
   description: string;
   prepTimeMinutes: number;
   cookTimeMinutes: number;
   totalTimeMinutes: number;
   difficulty: 'Easy' | 'Medium' | 'Hard';
+  difficultyLabel?: string;
   baseServings: number;
   ingredients: RecipeIngredient[];
   steps: RecipeStep[];
   tips: string[];
   servingSuggestions?: string;
-  storageNotes?: string;
-  safetyNotes?: string;
+  storageInstructions?: string;
+  foodSafetyNote?: string;
   nutritionPerServing: RecipeNutrition;
 }
 
@@ -88,6 +81,384 @@ interface FollowUpMessage {
   content: string;
   isError?: boolean;
 }
+
+/* ---------------- MULTILINGUAL UI STRINGS ---------------- */
+interface CookingStrings {
+  langName: string;
+  chefBadge: string;
+  heroTitle: string;
+  heroSubtitle: string;
+  inputPlaceholder: string;
+  generate: string;
+  generating: string;
+  cuisinePrefix: string;
+  dietAll: string;
+  dietVeg: string;
+  dietNonVeg: string;
+  servingsLabel: string;
+  servingOne: string;
+  servingMany: string;
+  popularTitle: string;
+  loadingTitle: (dish: string, count: number) => string;
+  loadingSub: string;
+  preparedBy: string;
+  prep: string;
+  cook: string;
+  total: string;
+  minShort: string;
+  saveBtn: string;
+  savedBtn: string;
+  regenerate: string;
+  copyList: string;
+  copied: string;
+  ingredientsTitle: string;
+  ingredientsSub: (count: number, ready: number, total: number) => string;
+  toTaste: string;
+  altLabel: string;
+  stepsTitle: string;
+  tipsTitle: string;
+  servingTitle: string;
+  storageTitle: string;
+  safetyTitle: string;
+  nutritionTitle: string;
+  nutritionNote: string;
+  calories: string;
+  protein: string;
+  carbs: string;
+  fat: string;
+  fiber: string;
+  askTitle: (dish: string) => string;
+  askPlaceholder: string;
+  followUpChips: string[];
+  errEmptyDish: string;
+  errGeneric: string;
+  errInvalidJson: string;
+  errLanguageMismatch: string;
+  retryBtn: string;
+  notConfiguredTitle: string;
+  notConfiguredMsg: string;
+  vegTag: string;
+  nonVegTag: string;
+  difficultyLabels: Record<'Easy' | 'Medium' | 'Hard', string>;
+  cuisines: Record<string, string>;
+  dishNames: Record<string, string>;
+  dishTags: Record<string, string>;
+  savedSectionIngredients: string;
+  savedSectionSteps: string;
+  savedSectionTips: string;
+  savedSectionServing: string;
+  savedSectionStorage: string;
+  savedSectionSafety: string;
+}
+
+const COOKING_UI: Record<LanguageCode, CookingStrings> = {
+  en: {
+    langName: 'English',
+    chefBadge: 'LIFEWISE AI Chef',
+    heroTitle: 'What would you like to cook today?',
+    heroSubtitle: 'Just name any dish — I’ll automatically generate exact ingredients, quantities, steps, tips & nutrition.',
+    inputPlaceholder: 'What would you like to cook today? (e.g., Chicken Biryani, Paneer Butter Masala...)',
+    generate: 'Generate Recipe',
+    generating: 'Generating...',
+    cuisinePrefix: 'Cuisine',
+    dietAll: 'Any',
+    dietVeg: 'Veg',
+    dietNonVeg: 'Non-Veg',
+    servingsLabel: 'Servings',
+    servingOne: 'serving',
+    servingMany: 'servings',
+    popularTitle: 'Popular Dishes — Tap to Cook Instantly',
+    loadingTitle: (dish, count) => `Crafting your ${dish} recipe for ${count} ${count === 1 ? 'person' : 'people'}...`,
+    loadingSub: 'Calculating exact ingredient quantities, substitutions, cooking steps & nutrition via Gemini.',
+    preparedBy: 'Prepared by LIFEWISE AI Chef',
+    prep: 'Prep',
+    cook: 'Cook',
+    total: 'Total',
+    minShort: 'min',
+    saveBtn: 'Save & Add to My Library',
+    savedBtn: 'Saved to Library',
+    regenerate: 'Regenerate',
+    copyList: 'Copy List',
+    copied: 'Copied!',
+    ingredientsTitle: 'Ingredients Checklist',
+    ingredientsSub: (count, ready, total) => `Auto-scaled for ${count} ${count === 1 ? 'serving' : 'servings'} · ${ready}/${total} ready`,
+    toTaste: 'To taste',
+    altLabel: 'Alt',
+    stepsTitle: 'Step-by-Step Instructions',
+    tipsTitle: 'Chef Tips',
+    servingTitle: 'Serving Suggestions',
+    storageTitle: 'Storage Instructions',
+    safetyTitle: 'Food Safety Note',
+    nutritionTitle: 'Estimated Nutrition / Serving',
+    nutritionNote: 'Estimates vary depending on exact brands and oil/spice quantities.',
+    calories: 'Calories',
+    protein: 'Protein',
+    carbs: 'Carbs',
+    fat: 'Fat',
+    fiber: 'Fiber',
+    askTitle: (dish) => `Ask AI Cooking Assistant about ${dish}`,
+    askPlaceholder: 'Ask a question about steps, spice levels, or substitutions...',
+    followUpChips: [
+      'Can I make this less spicy?',
+      'What can I substitute if I miss an ingredient?',
+      'How can I make this faster in a pressure cooker?',
+    ],
+    errEmptyDish: 'Please enter a dish name or pick one of the suggested dishes below.',
+    errGeneric: 'Could not generate recipe right now. Please try again.',
+    errInvalidJson: 'The AI response was incomplete or not in recipe format. Please tap Regenerate to try again.',
+    errLanguageMismatch: 'Could not generate the recipe fully in English. Please tap Retry.',
+    retryBtn: 'Retry',
+    notConfiguredTitle: 'AI Cooking Backend Not Configured',
+    notConfiguredMsg: 'Set VITE_AI_ENDPOINT in .env pointing to your deployed lifewise-ai Supabase Edge Function to generate live Gemini recipes.',
+    vegTag: 'Vegetarian',
+    nonVegTag: 'Non-Vegetarian',
+    difficultyLabels: { Easy: 'Easy', Medium: 'Medium', Hard: 'Hard' },
+    cuisines: {
+      Any: 'Any',
+      Indian: 'Indian',
+      'South Indian': 'South Indian',
+      'North Indian': 'North Indian',
+      'Indo-Chinese': 'Indo-Chinese',
+      Italian: 'Italian',
+      Continental: 'Continental',
+      Mexican: 'Mexican',
+    },
+    dishNames: {
+      'Chicken Biryani': 'Chicken Biryani',
+      'Vegetable Biryani': 'Vegetable Biryani',
+      'Paneer Butter Masala': 'Paneer Butter Masala',
+      'Masala Dosa': 'Masala Dosa',
+      'Fried Rice': 'Fried Rice',
+      'Chicken Curry': 'Chicken Curry',
+      Pizza: 'Pizza',
+      Pasta: 'Pasta',
+      'Idli and Sambar': 'Idli and Sambar',
+      'Vegetable Pulao': 'Vegetable Pulao',
+    },
+    dishTags: {
+      'Saffron & Spiced': 'Saffron & Spiced',
+      'Fragrant Rice': 'Fragrant Rice',
+      'Rich & Creamy': 'Rich & Creamy',
+      'Crispy Classic': 'Crispy Classic',
+      'Smoky Wok': 'Smoky Wok',
+      'Home Comfort': 'Home Comfort',
+      'Wood-Fired': 'Wood-Fired',
+      'Creamy Herb': 'Creamy Herb',
+      'Light & Steamed': 'Light & Steamed',
+      'One-Pot Meal': 'One-Pot Meal',
+    },
+    savedSectionIngredients: 'Ingredients',
+    savedSectionSteps: 'Instructions',
+    savedSectionTips: 'Tips',
+    savedSectionServing: 'Serving Suggestions',
+    savedSectionStorage: 'Storage',
+    savedSectionSafety: 'Food Safety',
+  },
+  te: {
+    langName: 'Telugu',
+    chefBadge: 'LIFEWISE AI చెఫ్',
+    heroTitle: 'ఈరోజు మీరు ఏ వంటకం చేయాలనుకుంటున్నారు?',
+    heroSubtitle: 'ఏ వంటకం పేరైనా చెప్పండి — ఖచ్చితమైన పదార్థాలు, కొలతలు, తయారీ విధానం, చిట్కాలు మరియు పోషక విలువలు తెలుగులో అందిస్తాను.',
+    inputPlaceholder: 'ఈరోజు ఏం వండాలి? (ఉదా: వెజిటబుల్ బిర్యానీ, పనీర్ బటర్ మసాలా...)',
+    generate: 'రెసిపీ తయారు చేయండి',
+    generating: 'తయారవుతోంది...',
+    cuisinePrefix: 'వంట శైలి',
+    dietAll: 'ఏదైనా',
+    dietVeg: 'శాకాహారం',
+    dietNonVeg: 'మాంసాహారం',
+    servingsLabel: 'మందికి',
+    servingOne: 'మనిషికి',
+    servingMany: 'మందికి',
+    popularTitle: 'ప్రముఖ వంటకాలు — వెంటనే వండటానికి నొక్కండి',
+    loadingTitle: (dish, count) => `${count} మందికి సరిపడా ${dish} రెసిపీ తయారు చేస్తున్నాను...`,
+    loadingSub: 'Gemini ద్వారా ఖచ్చితమైన పదార్థాలు, కొలతలు, తయారీ దశలు & పోషక విలువలు తెలుగులో సిద్ధమవుతున్నాయి.',
+    preparedBy: 'LIFEWISE AI చెఫ్ ద్వారా సిద్ధం చేయబడింది',
+    prep: 'తయారీ సమయం',
+    cook: 'వంట సమయం',
+    total: 'మొత్తం సమయం',
+    minShort: 'నిమి.',
+    saveBtn: 'లైబ్రరీలో సేవ్ చేయండి',
+    savedBtn: 'లైబ్రరీలో సేవ్ అయింది',
+    regenerate: 'మళ్లీ తయారు చేయండి',
+    copyList: 'జాబితా కాపీ చేయండి',
+    copied: 'కాపీ అయింది!',
+    ingredientsTitle: 'పదార్థాల జాబితా',
+    ingredientsSub: (count, ready, total) => `${count} మందికి సరిపడా · ${ready}/${total} సిద్ధం`,
+    toTaste: 'రుచికి సరిపడా',
+    altLabel: 'ప్రత్యామ్నాయం',
+    stepsTitle: 'దశలవారీగా తయారీ విధానం',
+    tipsTitle: 'చెఫ్ చిట్కాలు',
+    servingTitle: 'వడ్డించే సూచనలు',
+    storageTitle: 'నిల్వ చేసే విధానం',
+    safetyTitle: 'ఆహార భద్రతా సూచన',
+    nutritionTitle: 'అంచనా పోషక విలువలు (ఒక సర్వింగ్‌కు)',
+    nutritionNote: 'బ్రాండ్లు, నూనె మరియు మసాలా పరిమాణాలను బట్టి అంచనా విలువలు మారవచ్చు.',
+    calories: 'క్యాలరీలు',
+    protein: 'ప్రోటీన్',
+    carbs: 'కార్బోహైడ్రేట్లు',
+    fat: 'కొవ్వు',
+    fiber: 'ఫైబర్',
+    askTitle: (dish) => `${dish} గురించి AI చెఫ్‌ను అడగండి`,
+    askPlaceholder: 'తయారీ దశలు, కారం, లేదా ప్రత్యామ్నాయ పదార్థాల గురించి అడగండి...',
+    followUpChips: [
+      'దీనిని కొంచెం తక్కువ కారంతో ఎలా చేయాలి?',
+      'ఏదైనా పదార్థం లేకపోతే ప్రత్యామ్నాయం ఏంటి?',
+      'ప్రెషర్ కుక్కర్‌లో త్వరగా ఎలా చేయాలి?',
+    ],
+    errEmptyDish: 'దయచేసి వంటకం పేరు నమోదు చేయండి లేదా క్రింది సూచించిన వంటకాలలో ఒకదానిని ఎంచుకోండి.',
+    errGeneric: 'ప్రస్తుతం రెసిపీ తయారు చేయలేకపోయాను. దయచేసి మళ్లీ ప్రయత్నించండి.',
+    errInvalidJson: 'AI నుండి పూర్తి రెసిపీ సమాధానం రాలేదు. దయచేసి "మళ్లీ తయారు చేయండి" నొక్కండి.',
+    errLanguageMismatch: 'రెసిపీ పూర్తిగా తెలుగులో రాలేదు. దయచేసి మళ్లీ ప్రయత్నించండి నొక్కండి.',
+    retryBtn: 'మళ్లీ ప్రయత్నించండి',
+    notConfiguredTitle: 'AI కుకింగ్ బ్యాకెండ్ సెటప్ కాలేదు',
+    notConfiguredMsg: 'లైవ్ Gemini రెసిపీల కోసం .env లో మీ lifewise-ai Supabase Edge Function URL (VITE_AI_ENDPOINT) ను సెట్ చేయండి.',
+    vegTag: 'శాకాహారం',
+    nonVegTag: 'మాంసాహారం',
+    difficultyLabels: { Easy: 'సులభం', Medium: 'మధ్యస్థం', Hard: 'కష్టం' },
+    cuisines: {
+      Any: 'ఏదైనా',
+      Indian: 'భారతీయ',
+      'South Indian': 'దక్షిణ భారతీయ',
+      'North Indian': 'ఉత్తర భారతీయ',
+      'Indo-Chinese': 'ఇండో-చైనీస్',
+      Italian: 'ఇటాలియన్',
+      Continental: 'కాంటినెంటల్',
+      Mexican: 'మెక్సికన్',
+    },
+    dishNames: {
+      'Chicken Biryani': 'చికెన్ బిర్యానీ',
+      'Vegetable Biryani': 'వెజిటబుల్ బిర్యానీ',
+      'Paneer Butter Masala': 'పనీర్ బటర్ మసాలా',
+      'Masala Dosa': 'మసాలా దోస',
+      'Fried Rice': 'ఫ్రైడ్ రైస్',
+      'Chicken Curry': 'చికెన్ కూర',
+      Pizza: 'పిజ్జా',
+      Pasta: 'పాస్తా',
+      'Idli and Sambar': 'ఇడ్లీ మరియు సాంబార్',
+      'Vegetable Pulao': 'వెజిటబుల్ పులావ్',
+    },
+    dishTags: {
+      'Saffron & Spiced': 'కుంకుమపువ్వు & మసాలాలు',
+      'Fragrant Rice': 'సువాసనగల అన్నం',
+      'Rich & Creamy': 'క్రీమీ రుచి',
+      'Crispy Classic': 'కరకరలాడే దోస',
+      'Smoky Wok': 'స్మోకీ వోక్',
+      'Home Comfort': 'ఇంటి రుచి',
+      'Wood-Fired': 'చీజ్ పిజ్జా',
+      'Creamy Herb': 'క్రీమీ హెర్బ్',
+      'Light & Steamed': 'తేలికపాటి అల్పాహారం',
+      'One-Pot Meal': 'వన్-పాట్ భోజనం',
+    },
+    savedSectionIngredients: 'పదార్థాలు',
+    savedSectionSteps: 'తయారీ విధానం',
+    savedSectionTips: 'చిట్కాలు',
+    savedSectionServing: 'వడ్డించే సూచనలు',
+    savedSectionStorage: 'నిల్వ విధానం',
+    savedSectionSafety: 'ఆహార భద్రత',
+  },
+  hi: {
+    langName: 'Hindi',
+    chefBadge: 'LIFEWISE AI शेफ़',
+    heroTitle: 'आज आप क्या बनाना चाहते हैं?',
+    heroSubtitle: 'बस किसी भी डिश का नाम बताएं — मैं सटीक सामग्री, माप, विधि, टिप्स और पोषण जानकारी हिन्दी में तैयार करूँगा।',
+    inputPlaceholder: 'आज क्या पकाना चाहेंगे? (जैसे: वेजिटेबल बिरयानी, पनीर बटर मसाला...)',
+    generate: 'रेसिपी बनाएं',
+    generating: 'तैयार हो रहा है...',
+    cuisinePrefix: 'व्यंजन शैली',
+    dietAll: 'कोई भी',
+    dietVeg: 'शाकाहारी',
+    dietNonVeg: 'मांसाहारी',
+    servingsLabel: 'लोगों के लिए',
+    servingOne: 'व्यक्ति',
+    servingMany: 'लोग',
+    popularTitle: 'लोकप्रिय व्यंजन — तुरंत बनाने के लिए टैप करें',
+    loadingTitle: (dish, count) => `${count} लोगों के लिए ${dish} की रेसिपी तैयार की जा रही है...`,
+    loadingSub: 'Gemini द्वारा सटीक सामग्री, माप, बनाने की विधि और पोषण जानकारी हिन्दी में बनाई जा रही है।',
+    preparedBy: 'LIFEWISE AI शेफ़ द्वारा तैयार',
+    prep: 'तैयारी समय',
+    cook: 'पकाने का समय',
+    total: 'कुल समय',
+    minShort: 'मिनट',
+    saveBtn: 'मेरी लाइब्रेरी में सेव करें',
+    savedBtn: 'लाइब्रेरी में सेव हो गया',
+    regenerate: 'दोबारा बनाएं',
+    copyList: 'सूची कॉपी करें',
+    copied: 'कॉपी हो गया!',
+    ingredientsTitle: 'सामग्री की सूची',
+    ingredientsSub: (count, ready, total) => `${count} लोगों के लिए · ${ready}/${total} तैयार`,
+    toTaste: 'स्वादानुसार',
+    altLabel: 'विकल्प',
+    stepsTitle: 'बनाने की विधि (चरण-दर-चरण)',
+    tipsTitle: 'शेफ़ टिप्स',
+    servingTitle: 'परोसने के सुझाव',
+    storageTitle: 'भंडारण के निर्देश',
+    safetyTitle: 'खाद्य सुरक्षा नोट',
+    nutritionTitle: 'अनुमानित पोषण (प्रति सर्विंग)',
+    nutritionNote: 'ब्रांड, तेल और मसालों की मात्रा के अनुसार अनुमानित मान बदल सकते हैं।',
+    calories: 'कैलोरी',
+    protein: 'प्रोटीन',
+    carbs: 'कार्बोहाइड्रेट',
+    fat: 'वसा',
+    fiber: 'फाइबर',
+    askTitle: (dish) => `${dish} के बारे में AI शेफ़ से पूछें`,
+    askPlaceholder: 'विधि, मसालों या सामग्री के विकल्प के बारे में प्रश्न पूछें...',
+    followUpChips: [
+      'क्या इसे कम तीखा बनाया जा सकता है?',
+      'अगर कोई सामग्री न हो तो विकल्प क्या है?',
+      'प्रेशर कुकर में जल्दी कैसे बनाएं?',
+    ],
+    errEmptyDish: 'कृपया किसी व्यंजन का नाम लिखें या नीचे दिए गए सुझावों में से चुनें।',
+    errGeneric: 'अभी रेसिपी तैयार नहीं हो सकी। कृपया दोबारा प्रयास करें।',
+    errInvalidJson: 'AI का उत्तर अधूरा था। कृपया "दोबारा बनाएं" पर टैप करें।',
+    errLanguageMismatch: 'रेसिपी पूरी तरह हिन्दी में तैयार नहीं हो सकी। कृपया फिर से प्रयास करें।',
+    retryBtn: 'पुनः प्रयास करें',
+    notConfiguredTitle: 'AI कुकिंग बैकएंड कॉन्फ़िगर नहीं है',
+    notConfiguredMsg: 'लाइव Gemini रेसिपी के लिए .env में lifewise-ai Supabase Edge Function URL (VITE_AI_ENDPOINT) सेट करें।',
+    vegTag: 'शाकाहारी',
+    nonVegTag: 'मांसाहारी',
+    difficultyLabels: { Easy: 'आसान', Medium: 'मध्यम', Hard: 'कठिन' },
+    cuisines: {
+      Any: 'कोई भी',
+      Indian: 'भारतीय',
+      'South Indian': 'दक्षिण भारतीय',
+      'North Indian': 'उत्तर भारतीय',
+      'Indo-Chinese': 'इंडो-चाइनीज',
+      Italian: 'इतालवी',
+      Continental: 'कॉन्टिनेंटल',
+      Mexican: 'मैक्सिकन',
+    },
+    dishNames: {
+      'Chicken Biryani': 'चिकन बिरयानी',
+      'Vegetable Biryani': 'वेजिटेबल बिरयानी',
+      'Paneer Butter Masala': 'पनीर बटर मसाला',
+      'Masala Dosa': 'मसाला डोसा',
+      'Fried Rice': 'फ्राइड राइस',
+      'Chicken Curry': 'चिकन करी',
+      Pizza: 'पिज़्ज़ा',
+      Pasta: 'पास्ता',
+      'Idli and Sambar': 'इडली और सांभर',
+      'Vegetable Pulao': 'वेजिटेबल पुलाव',
+    },
+    dishTags: {
+      'Saffron & Spiced': 'केसरिया & मसालेदार',
+      'Fragrant Rice': 'खुशबूदार चावल',
+      'Rich & Creamy': 'क्रीमी स्वाद',
+      'Crispy Classic': 'कुरकुरा क्लासिक',
+      'Smoky Wok': 'स्मोकी वोक',
+      'Home Comfort': 'घर जैसा स्वाद',
+      'Wood-Fired': 'चीज़ पिज़्ज़ा',
+      'Creamy Herb': 'क्रीमी हर्ब',
+      'Light & Steamed': 'हल्का नाश्ता',
+      'One-Pot Meal': 'वन-पॉट भोजन',
+    },
+    savedSectionIngredients: 'सामग्री',
+    savedSectionSteps: 'बनाने की विधि',
+    savedSectionTips: 'टिप्स',
+    savedSectionServing: 'परोसने के सुझाव',
+    savedSectionStorage: 'भंडारण',
+    savedSectionSafety: 'खाद्य सुरक्षा',
+  },
+};
 
 /* ---------------- CURATED DISH SUGGESTIONS ---------------- */
 const SUGGESTED_DISHES: Array<{
@@ -148,14 +519,43 @@ function formatQuantity(qty: number | null, scale: number, toTasteLabel: string)
   return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1).replace(/\.0$/, '');
 }
 
-function recipeTextSample(r: GeneratedRecipe): string {
-  return [
-    r.dishName,
-    r.description,
-    ...r.ingredients.map((i) => `${i.name} ${i.unit}`),
-    ...r.steps.map((s) => `${s.title} ${s.instruction}`),
-    ...r.tips,
+/** Strict language-instruction builder sent in BOTH systemInstruction and prompt. */
+function buildCookingLanguageRules(lang: LanguageCode, stronger = false): string {
+  if (lang === 'te') {
+    return stronger
+      ? 'CRITICAL CORRECTION: Your previous answer contained English text! Regenerate EVERYTHING strictly in natural everyday Telugu using Telugu script (తెలుగు). Every dishName, cuisine, dietLabel, difficultyLabel, description, ingredient name, unit (e.g., కప్పులు, టీస్పూన్, టేబుల్‌స్పూన్, గ్రాములు, మి.లీ., చిటికెడు, రుచికి సరిపడా), notes, substitute, step title, step instruction, tip, servingSuggestions, storageInstructions, foodSafetyNote, and nutrition text MUST be written in Telugu script. Keep ONLY the JSON property keys and the enum keys "diet" ("Vegetarian"|"Non-Vegetarian") and "difficulty" ("Easy"|"Medium"|"Hard") in English. Zero English sentences or words inside values.'
+      : 'Generate the complete recipe entirely in natural everyday Telugu language using Telugu script (తెలుగు). All human-readable fields—dishName, cuisine, dietLabel, difficultyLabel, description, every ingredient name (e.g. బియ్యం, ఉల్లిపాయ, టమాటా, పచ్చిమిర్చి, అల్లం వెల్లుల్లి పేస్ట్, కొత్తిమీర, పసుపు, ఉప్పు, నీరు), unit labels (e.g. కప్పులు, టీస్పూన్, టేబుల్‌స్పూన్, గ్రాములు, రుచికి సరిపడా), notes, substitutions, preparation and cooking step titles and instructions, chef tips, serving suggestions, storage instructions, food safety note, and nutrition notes—MUST be in Telugu script. Do not switch to English. Keep ONLY JSON keys and the internal enum values for "diet" and "difficulty" in English.';
+  }
+  if (lang === 'hi') {
+    return stronger
+      ? 'CRITICAL CORRECTION: Your previous answer contained English text! Regenerate EVERYTHING strictly in natural everyday Hindi using Devanagari script (हिन्दी). Every dishName, cuisine, dietLabel, difficultyLabel, description, ingredient name, unit (e.g., कप, छोटे चम्मच, बड़े चम्मच, ग्राम, मि.ली., चुटकी भर, स्वादानुसार), notes, substitute, step title, step instruction, tip, servingSuggestions, storageInstructions, foodSafetyNote, and nutrition text MUST be written in Devanagari script. Keep ONLY the JSON property keys and the enum keys "diet" ("Vegetarian"|"Non-Vegetarian") and "difficulty" ("Easy"|"Medium"|"Hard") in English. Zero English sentences or words inside values.'
+      : 'Generate the complete recipe entirely in natural everyday Hindi language using Devanagari script (हिन्दी). All human-readable fields—dishName, cuisine, dietLabel, difficultyLabel, description, every ingredient name (e.g. चावल, प्याज, टमाटर, हरी मिर्च, अदरक-लहसुन का पेस्ट, धनिया पत्ती, हल्दी, नमक, पानी), unit labels (e.g. कप, छोटा चम्मच, बड़ा चम्मच, ग्राम, स्वादानुसार), notes, substitutions, preparation and cooking step titles and instructions, chef tips, serving suggestions, storage instructions, food safety note, and nutrition notes—MUST be in Devanagari script. Do not switch to English. Keep ONLY JSON keys and the internal enum values for "diet" and "difficulty" in English.';
+  }
+  return 'Generate the complete recipe in clear, natural English. All headings, descriptions, ingredients, measurements, instructions, tips, substitutions, serving suggestions, storage, safety notes, and nutrition values must be in English.';
+}
+
+/** Checks that generated recipe values actually use the selected script (prevents silent English fallback). */
+function matchesRecipeLanguage(recipe: GeneratedRecipe, lang: LanguageCode): boolean {
+  const sample = [
+    recipe.dishName,
+    recipe.description,
+    ...recipe.ingredients.map((i) => `${i.name} ${i.notes || ''} ${i.substitute || ''}`),
+    ...recipe.steps.map((s) => `${s.title} ${s.instruction}`),
+    ...recipe.tips,
   ].join(' ');
+
+  const latinCount = (sample.match(/[A-Za-z]/g) || []).length;
+  if (lang === 'te') {
+    const teluguCount = (sample.match(/[\u0C00-\u0C7F]/g) || []).length;
+    if (teluguCount < 25) return false;
+    return teluguCount / Math.max(1, teluguCount + latinCount) >= 0.48;
+  }
+  if (lang === 'hi') {
+    const hindiCount = (sample.match(/[\u0900-\u097F]/g) || []).length;
+    if (hindiCount < 25) return false;
+    return hindiCount / Math.max(1, hindiCount + latinCount) >= 0.48;
+  }
+  return latinCount >= 25;
 }
 
 function parseRecipeJson(
@@ -165,7 +565,6 @@ function parseRecipeJson(
   fallbackDiet: string,
   targetLang: LanguageCode
 ): GeneratedRecipe | null {
-  const ui = COOKING_UI[targetLang];
   try {
     let cleaned = rawText.trim();
     cleaned = cleaned.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
@@ -183,63 +582,57 @@ function parseRecipeJson(
     const baseServings = Number(data.servings || data.baseServings || fallbackServings) || fallbackServings;
     const prep = Math.max(1, Number(data.prepTimeMinutes) || 15);
     const cook = Math.max(1, Number(data.cookTimeMinutes) || 25);
-
-    const parsedIngredients = data.ingredients
-      .map((ing) => ({
-        name: String(ing.name || '').trim(),
-        quantity:
-          typeof ing.quantity === 'number' && Number.isFinite(ing.quantity)
-            ? ing.quantity
-            : typeof ing.quantity === 'string' && Number.isFinite(parseFloat(ing.quantity))
-            ? parseFloat(ing.quantity)
-            : null,
-        unit: String(ing.unit || '').trim(),
-        notes: ing.notes ? String(ing.notes).trim() : undefined,
-        substitute: ing.substitute ? String(ing.substitute).trim() : undefined,
-      }))
-      .filter((i) => Boolean(i.name));
-
-    const parsedSteps = data.steps
-      .map((st, idx) => ({
-        stepNumber: Number(st.stepNumber) || idx + 1,
-        title: String(st.title || ui.defaultStepLabel(idx + 1)).trim(),
-        instruction: String(st.instruction || '').trim(),
-        durationMinutes: typeof st.durationMinutes === 'number' ? st.durationMinutes : null,
-      }))
-      .filter((s) => Boolean(s.instruction));
-
-    if (parsedIngredients.length === 0 || parsedSteps.length === 0) return null;
-
-    const unitG = targetLang === 'te' ? 'గ్రా.' : targetLang === 'hi' ? 'ग्रा.' : 'g';
-    const unitKcal = targetLang === 'te' ? 'కేలరీలు' : targetLang === 'hi' ? 'कैलोरी' : 'kcal';
+    const dietVal: 'Vegetarian' | 'Non-Vegetarian' =
+      data.diet === 'Non-Vegetarian' || fallbackDiet === 'Non-Vegetarian' ? 'Non-Vegetarian' : 'Vegetarian';
+    const diffVal: 'Easy' | 'Medium' | 'Hard' =
+      data.difficulty === 'Hard' || data.difficulty === 'Easy' ? data.difficulty : 'Medium';
+    const ui = COOKING_UI[targetLang];
 
     return {
       language: targetLang,
-      dishName: String(data.dishName || fallbackDish).trim(),
-      cuisine: String(data.cuisine || ui.defaultCuisine).trim(),
-      diet:
-        data.diet === 'Non-Vegetarian' || fallbackDiet === 'Non-Vegetarian'
-          ? 'Non-Vegetarian'
-          : 'Vegetarian',
-      description: String(data.description || ui.defaultDescription(fallbackDish, baseServings)).trim(),
+      dishName: String(data.dishName || fallbackDish),
+      cuisine: String(data.cuisine || ui.cuisines.Indian),
+      diet: dietVal,
+      dietLabel: data.dietLabel ? String(data.dietLabel) : dietVal === 'Vegetarian' ? ui.vegTag : ui.nonVegTag,
+      description: String(data.description || ''),
       prepTimeMinutes: prep,
       cookTimeMinutes: cook,
       totalTimeMinutes: Number(data.totalTimeMinutes) || prep + cook,
-      difficulty:
-        data.difficulty === 'Hard' || data.difficulty === 'Easy' ? data.difficulty : 'Medium',
+      difficulty: diffVal,
+      difficultyLabel: data.difficultyLabel ? String(data.difficultyLabel) : ui.difficultyLabels[diffVal],
       baseServings,
-      ingredients: parsedIngredients,
-      steps: parsedSteps,
-      tips: Array.isArray(data.tips) ? data.tips.map((t) => String(t).trim()).filter(Boolean) : [],
-      servingSuggestions: data.servingSuggestions ? String(data.servingSuggestions).trim() : undefined,
-      storageNotes: data.storageNotes ? String(data.storageNotes).trim() : undefined,
-      safetyNotes: data.safetyNotes ? String(data.safetyNotes).trim() : undefined,
+      ingredients: data.ingredients
+        .map((ing) => ({
+          name: String(ing.name || '').trim(),
+          quantity:
+            typeof ing.quantity === 'number' && Number.isFinite(ing.quantity)
+              ? ing.quantity
+              : typeof ing.quantity === 'string' && Number.isFinite(parseFloat(ing.quantity))
+              ? parseFloat(ing.quantity)
+              : null,
+          unit: String(ing.unit || '').trim(),
+          notes: ing.notes ? String(ing.notes) : undefined,
+          substitute: ing.substitute ? String(ing.substitute) : undefined,
+        }))
+        .filter((i) => Boolean(i.name)),
+      steps: data.steps
+        .map((st, idx) => ({
+          stepNumber: Number(st.stepNumber) || idx + 1,
+          title: String(st.title || `${idx + 1}`),
+          instruction: String(st.instruction || ''),
+          durationMinutes: typeof st.durationMinutes === 'number' ? st.durationMinutes : null,
+        }))
+        .filter((s) => Boolean(s.instruction)),
+      tips: Array.isArray(data.tips) ? data.tips.map((t) => String(t)).filter(Boolean) : [],
+      servingSuggestions: data.servingSuggestions ? String(data.servingSuggestions) : undefined,
+      storageInstructions: data.storageInstructions ? String(data.storageInstructions) : undefined,
+      foodSafetyNote: data.foodSafetyNote ? String(data.foodSafetyNote) : undefined,
       nutritionPerServing: {
-        calories: String(data.nutritionPerServing?.calories || `~380 ${unitKcal}`),
-        protein: String(data.nutritionPerServing?.protein || `~14 ${unitG}`),
-        carbs: String(data.nutritionPerServing?.carbs || `~48 ${unitG}`),
-        fat: String(data.nutritionPerServing?.fat || `~12 ${unitG}`),
-        fiber: String(data.nutritionPerServing?.fiber || `~5 ${unitG}`),
+        calories: String(data.nutritionPerServing?.calories || '~380 kcal'),
+        protein: String(data.nutritionPerServing?.protein || '~14 g'),
+        carbs: String(data.nutritionPerServing?.carbs || '~48 g'),
+        fat: String(data.nutritionPerServing?.fat || '~12 g'),
+        fiber: String(data.nutritionPerServing?.fiber || '~5 g'),
       },
     };
   } catch {
@@ -248,7 +641,6 @@ function parseRecipeJson(
 }
 
 export const AICookingTool: React.FC = () => {
-  // Single shared global language source — synced with localStorage & Supabase user_preferences
   const { language, addLibraryItem, user, triggerRobotCelebrate, routeContext, clearRouteContext } = useApp();
   const ui = COOKING_UI[language];
 
@@ -265,6 +657,12 @@ export const AICookingTool: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [savedToLibrary, setSavedToLibrary] = useState(false);
   const [copiedList, setCopiedList] = useState(false);
+  const [lastAttemptParams, setLastAttemptParams] = useState<{
+    dish: string;
+    cuisine: string;
+    diet: 'All' | 'Vegetarian' | 'Non-Vegetarian';
+    servings: number;
+  } | null>(null);
 
   const [qaInput, setQaInput] = useState('');
   const [qaMessages, setQaMessages] = useState<FollowUpMessage[]>([]);
@@ -272,10 +670,7 @@ export const AICookingTool: React.FC = () => {
 
   const handledRouteTsRef = useRef<number | null>(null);
 
-  // Use the recipe's OWN generated language for recipe card headings/saved output
-  // so reopening or viewing a Telugu/Hindi recipe never mixes English headings around it!
-  const rui = COOKING_UI[recipe?.language ?? language];
-
+  // Pre-fill dish from voice command — auto-generates recipe strictly once per command using CURRENT global language!
   useEffect(() => {
     if (
       routeContext?.toolId === 'cooking' &&
@@ -289,12 +684,12 @@ export const AICookingTool: React.FC = () => {
       clearRouteContext();
       if (shouldSubmit) {
         window.setTimeout(() => {
-          generateRecipe({ dish, targetLang: language });
+          generateRecipe({ dish });
         }, 60);
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [routeContext, clearRouteContext, language]);
+  }, [routeContext, clearRouteContext]);
 
   const scaleFactor = useMemo(() => {
     if (!recipe) return 1;
@@ -306,18 +701,21 @@ export const AICookingTool: React.FC = () => {
     [checkedIngredients]
   );
 
+  // Display UI labels matching the generated recipe's own language (so a saved/rendered recipe keeps consistent labels)
+  const recipeUi = recipe ? COOKING_UI[recipe.language] : ui;
+
   const generateRecipe = async (overrides?: {
     dish?: string;
     cuisine?: string;
     diet?: 'All' | 'Vegetarian' | 'Non-Vegetarian';
     servings?: number;
-    targetLang?: LanguageCode;
   }) => {
-    const targetLang = overrides?.targetLang ?? language;
-    const targetUi = COOKING_UI[targetLang];
+    const targetLang: LanguageCode = language;
+    const langUi = COOKING_UI[targetLang];
     const targetDish = (overrides?.dish ?? dishQuery).trim();
+
     if (!targetDish) {
-      setError(targetUi.emptyDishError);
+      setError(langUi.errEmptyDish);
       return;
     }
 
@@ -325,6 +723,7 @@ export const AICookingTool: React.FC = () => {
     const targetDiet = overrides?.diet ?? dietPref;
     const targetServings = overrides?.servings ?? servings;
 
+    setLastAttemptParams({ dish: targetDish, cuisine: targetCuisine, diet: targetDiet, servings: targetServings });
     setDishQuery(targetDish);
     setLoading(true);
     setError(null);
@@ -333,92 +732,148 @@ export const AICookingTool: React.FC = () => {
     setDoneSteps({});
     setQaMessages([]);
 
-    // Bounded retry (max 2 attempts): attempt 1 normal, attempt 2 strict script enforcement on language mismatch
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const strictRetry = attempt > 0;
+    const runAttempt = async (strongerRetry: boolean): Promise<{ recipe: GeneratedRecipe | null; apiError?: string }> => {
+      const langRule = buildCookingLanguageRules(targetLang, strongerRetry);
+
+      const prompt = `${langRule}
+
+Task details:
+- User's original input: "${targetDish}"
+- Preferred output language code: "${targetLang}" (${langUi.langName})
+- Exact servings: ${targetServings}
+- Cuisine preference: ${targetCuisine === 'Any' ? 'Most authentic cuisine for this dish' : targetCuisine}
+- Dietary preference: ${targetDiet === 'All' ? 'Match the dish naturally (Vegetarian or Non-Vegetarian)' : targetDiet}
+
+Even if the user's input is written in a DIFFERENT language, you MUST understand the dish and write EVERY human-readable JSON value ONLY in ${langUi.langName}.
+
+Return ONLY valid JSON (no markdown fences, no extra prose) matching this exact schema:
+{
+  "dishName": "string in ${langUi.langName}",
+  "cuisine": "string in ${langUi.langName}",
+  "diet": "Vegetarian" or "Non-Vegetarian",
+  "dietLabel": "string in ${langUi.langName}",
+  "description": "1-2 appetizing sentences in ${langUi.langName}",
+  "prepTimeMinutes": number,
+  "cookTimeMinutes": number,
+  "totalTimeMinutes": number,
+  "difficulty": "Easy" or "Medium" or "Hard",
+  "difficultyLabel": "string in ${langUi.langName}",
+  "baseServings": ${targetServings},
+  "ingredients": [
+    {
+      "name": "ingredient name in ${langUi.langName}",
+      "quantity": number or null (use null only for to-taste items),
+      "unit": "measurement unit label in ${langUi.langName}",
+      "notes": "optional prep note in ${langUi.langName}",
+      "substitute": "optional substitution in ${langUi.langName}"
+    }
+  ],
+  "steps": [
+    {
+      "stepNumber": 1,
+      "title": "short step title in ${langUi.langName}",
+      "instruction": "clear beginner-friendly cooking instruction in ${langUi.langName}",
+      "durationMinutes": number or null
+    }
+  ],
+  "tips": ["3-4 useful chef tips in ${langUi.langName}"],
+  "servingSuggestions": "how to serve it in ${langUi.langName}",
+  "storageInstructions": "how to store leftovers in ${langUi.langName}",
+  "foodSafetyNote": "practical food safety note in ${langUi.langName}",
+  "nutritionPerServing": {
+    "calories": "e.g. ~450 kcal",
+    "protein": "e.g. ~18 g",
+    "carbs": "e.g. ~52 g",
+    "fat": "e.g. ~14 g",
+    "fiber": "e.g. ~5 g"
+  }
+}`;
+
       const res = await callLifewiseAI({
         task: 'cooking',
         language: targetLang,
-        systemInstruction: buildCookingSystemInstruction(targetLang, strictRetry),
-        prompt: buildCookingPrompt({
-          dish: targetDish,
-          cuisine: targetCuisine,
-          diet: targetDiet,
-          servings: targetServings,
-          lang: targetLang,
-          strictRetry,
-        }),
+        systemInstruction: `You are the LIFEWISE AI Master Chef. Always provide accurate, authentic recipes scaled to exact serving sizes. Return strictly valid JSON with no markdown wrappers. ${langRule}`,
+        prompt,
       });
 
       if (!res.ok || !res.text) {
-        setLoading(false);
-        setError(res.error || targetUi.genericError);
-        return;
+        return { recipe: null, apiError: res.error || langUi.errGeneric };
       }
 
       const parsed = parseRecipeJson(res.text, targetDish, targetServings, targetDiet, targetLang);
-      if (!parsed) {
-        if (attempt === 0) continue;
-        setLoading(false);
-        setError(targetUi.incompleteError);
-        return;
-      }
+      return { recipe: parsed };
+    };
 
-      // Validate that generated recipe actually follows the user's selected language script!
-      if (!matchesTargetLanguage(recipeTextSample(parsed), targetLang)) {
-        if (attempt === 0) continue;
-        setLoading(false);
-        setError(targetUi.mismatchError);
-        return;
-      }
-
+    // Attempt 1
+    let attempt = await runAttempt(false);
+    if (attempt.apiError) {
       setLoading(false);
-      setRecipe(parsed);
-      setDisplayServings(parsed.baseServings);
-      triggerRobotCelebrate();
+      setError(attempt.apiError);
       return;
     }
 
+    // Validate script compliance; retry ONCE with stronger language enforcement if mismatched
+    if (!attempt.recipe || !matchesRecipeLanguage(attempt.recipe, targetLang)) {
+      attempt = await runAttempt(true);
+      if (attempt.apiError) {
+        setLoading(false);
+        setError(attempt.apiError);
+        return;
+      }
+    }
+
     setLoading(false);
-    setError(targetUi.mismatchError);
+
+    if (!attempt.recipe) {
+      setError(langUi.errInvalidJson);
+      return;
+    }
+
+    if (!matchesRecipeLanguage(attempt.recipe, targetLang)) {
+      setError(langUi.errLanguageMismatch);
+      return;
+    }
+
+    setRecipe(attempt.recipe);
+    setDisplayServings(attempt.recipe.baseServings);
+    triggerRobotCelebrate();
   };
 
   const handleSaveRecipe = async () => {
     if (!recipe) return;
-    const saveUi = COOKING_UI[recipe.language];
+    const sUi = COOKING_UI[recipe.language];
+
     const scaledIngredients = recipe.ingredients.map((i) => ({
       name: i.name,
-      quantity: formatQuantity(i.quantity, scaleFactor, saveUi.toTaste),
+      quantity: formatQuantity(i.quantity, scaleFactor, sUi.toTaste),
       unit: i.unit,
       substitute: i.substitute || null,
     }));
 
-    const dietLabel = saveUi.dietLabels[recipe.diet];
-    const diffLabel = saveUi.difficultyLabels[recipe.difficulty];
-    const summaryText = `${recipe.cuisine} · ${dietLabel} · ${displayServings} ${saveUi.libHeaders.servings} · ${recipe.totalTimeMinutes} ${saveUi.minLabel}`;
+    const summaryText = `${recipe.cuisine} · ${recipe.dietLabel || recipe.diet} · ${displayServings} ${
+      displayServings === 1 ? sUi.servingOne : sUi.servingMany
+    } · ${recipe.totalTimeMinutes} ${sUi.minShort}`;
 
     const bodyText = [
       recipe.description,
       '',
-      `${saveUi.libHeaders.servings}: ${displayServings} | ${saveUi.libHeaders.prep}: ${recipe.prepTimeMinutes}${saveUi.minShort} | ${saveUi.libHeaders.cook}: ${recipe.cookTimeMinutes}${saveUi.minShort} | ${saveUi.libHeaders.difficulty}: ${diffLabel}`,
+      `${sUi.servingsLabel}: ${displayServings} | ${sUi.prep}: ${recipe.prepTimeMinutes} ${sUi.minShort} | ${sUi.cook}: ${recipe.cookTimeMinutes} ${sUi.minShort} | ${recipe.difficultyLabel || recipe.difficulty}`,
       '',
-      `${saveUi.libHeaders.ingredients}:`,
+      `${sUi.savedSectionIngredients}:`,
       ...scaledIngredients.map(
         (i) =>
-          `- ${i.quantity}${i.unit && i.quantity !== saveUi.toTaste ? ` ${i.unit}` : ''} ${i.name}${
-            i.substitute ? ` (${saveUi.libHeaders.sub}: ${i.substitute})` : ''
+          `- ${i.quantity}${i.unit && i.quantity !== sUi.toTaste ? ` ${i.unit}` : ''} ${i.name}${
+            i.substitute ? ` (${sUi.altLabel}: ${i.substitute})` : ''
           }`
       ),
       '',
-      `${saveUi.libHeaders.instructions}:`,
+      `${sUi.savedSectionSteps}:`,
       ...recipe.steps.map((s) => `${s.stepNumber}. ${s.title}: ${s.instruction}`),
       '',
-      ...(recipe.tips.length ? [`${saveUi.libHeaders.tips}:`, ...recipe.tips.map((tip) => `• ${tip}`), ''] : []),
-      ...(recipe.servingSuggestions ? [`${saveUi.libHeaders.servingSuggestions}: ${recipe.servingSuggestions}`] : []),
-      ...(recipe.storageNotes ? [`${saveUi.libHeaders.storage}: ${recipe.storageNotes}`] : []),
-      ...(recipe.safetyNotes ? [`${saveUi.libHeaders.safety}: ${recipe.safetyNotes}`] : []),
-      '',
-      `${saveUi.libHeaders.nutrition}: ${saveUi.calories} ${recipe.nutritionPerServing.calories}, ${saveUi.protein} ${recipe.nutritionPerServing.protein}, ${saveUi.carbs} ${recipe.nutritionPerServing.carbs}, ${saveUi.fat} ${recipe.nutritionPerServing.fat}, ${saveUi.fiber} ${recipe.nutritionPerServing.fiber}`,
+      ...(recipe.tips.length ? [`${sUi.savedSectionTips}:`, ...recipe.tips.map((tip) => `• ${tip}`), ''] : []),
+      ...(recipe.servingSuggestions ? [`${sUi.savedSectionServing}: ${recipe.servingSuggestions}`] : []),
+      ...(recipe.storageInstructions ? [`${sUi.savedSectionStorage}: ${recipe.storageInstructions}`] : []),
+      ...(recipe.foodSafetyNote ? [`${sUi.savedSectionSafety}: ${recipe.foodSafetyNote}`] : []),
     ].join('\n');
 
     addLibraryItem({
@@ -426,9 +881,11 @@ export const AICookingTool: React.FC = () => {
       title: recipe.dishName,
       summary: summaryText,
       body: bodyText,
+      language: recipe.language,
       tags: ['recipe', `lang:${recipe.language}`, recipe.diet.toLowerCase(), recipe.cuisine.toLowerCase()],
     });
 
+    // Persist directly into Supabase saved_recipes when authenticated
     if (supabase && user) {
       await supabase
         .from('saved_recipes')
@@ -450,16 +907,16 @@ export const AICookingTool: React.FC = () => {
 
   const handleCopyIngredients = () => {
     if (!recipe) return;
-    const copyUi = COOKING_UI[recipe.language];
+    const sUi = COOKING_UI[recipe.language];
     const text = recipe.ingredients
       .map(
         (i, idx) =>
-          `${checkedIngredients[idx] ? '[x]' : '[ ]'} ${formatQuantity(i.quantity, scaleFactor, copyUi.toTaste)}${
+          `${checkedIngredients[idx] ? '[x]' : '[ ]'} ${formatQuantity(i.quantity, scaleFactor, sUi.toTaste)}${
             i.unit && i.quantity !== null ? ` ${i.unit}` : ''
           } ${i.name}`
       )
       .join('\n');
-    navigator.clipboard?.writeText(`${recipe.dishName} (${displayServings} ${copyUi.libHeaders.servings})\n\n${text}`);
+    navigator.clipboard?.writeText(`${recipe.dishName} (${displayServings} ${sUi.servingMany})\n\n${text}`);
     setCopiedList(true);
     window.setTimeout(() => setCopiedList(false), 1800);
   };
@@ -469,43 +926,35 @@ export const AICookingTool: React.FC = () => {
     if (!recipe || !qaInput.trim() || qaLoading) return;
     const question = qaInput.trim();
     const targetLang = language;
-    const targetUi = COOKING_UI[targetLang];
+    const langUi = COOKING_UI[targetLang];
     setQaInput('');
     setQaMessages((prev) => [...prev, { role: 'user', content: question }]);
     setQaLoading(true);
 
-    let finalReply: string | null = null;
-    let lastError: string | null = null;
+    const langDirective =
+      targetLang === 'te'
+        ? 'Answer strictly in natural Telugu script (తెలుగు). Do not switch to English.'
+        : targetLang === 'hi'
+        ? 'Answer strictly in natural Hindi Devanagari script (हिन्दी). Do not switch to English.'
+        : 'Answer clearly in natural English.';
 
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const res = await callLifewiseAI({
-        task: 'cooking',
-        language: targetLang,
-        systemInstruction: buildFollowUpSystemInstruction(targetLang, attempt > 0),
-        context: `Recipe: ${recipe.dishName} (${recipe.cuisine}, ${recipe.diet}, ${displayServings} servings)\nIngredients: ${recipe.ingredients
-          .map((i) => `${formatQuantity(i.quantity, scaleFactor, targetUi.toTaste)} ${i.unit} ${i.name}`)
-          .join(', ')}\nSteps: ${recipe.steps.map((s) => `${s.stepNumber}. ${s.instruction}`).join(' ')}`,
-        prompt: `Respond strictly in ${targetUi.langName}. Answer this follow-up cooking question clearly and briefly: ${question}`,
-      });
-
-      if (!res.ok || !res.text) {
-        lastError = res.error || targetUi.qaError;
-        break;
-      }
-
-      if (matchesTargetLanguage(res.text, targetLang) || attempt === 1) {
-        finalReply = res.text;
-        break;
-      }
-    }
+    const res = await callLifewiseAI({
+      task: 'cooking',
+      language: targetLang,
+      systemInstruction: `You are the LIFEWISE AI Master Chef. ${langDirective}`,
+      context: `Recipe: ${recipe.dishName} (${recipe.cuisine}, ${recipe.diet}, ${displayServings} servings)\nIngredients: ${recipe.ingredients
+        .map((i) => `${formatQuantity(i.quantity, scaleFactor, COOKING_UI[recipe.language].toTaste)} ${i.unit} ${i.name}`)
+        .join(', ')}\nSteps: ${recipe.steps.map((s) => `${s.stepNumber}. ${s.instruction}`).join(' ')}`,
+      prompt: `${langDirective}\n\nUser question: ${question}`,
+    });
 
     setQaLoading(false);
-    if (finalReply) {
-      setQaMessages((prev) => [...prev, { role: 'assistant', content: finalReply || '' }]);
+    if (res.ok && res.text) {
+      setQaMessages((prev) => [...prev, { role: 'assistant', content: res.text || '' }]);
     } else {
       setQaMessages((prev) => [
         ...prev,
-        { role: 'assistant', content: lastError || targetUi.qaError, isError: true },
+        { role: 'assistant', content: res.error || langUi.errGeneric, isError: true },
       ]);
     }
   };
@@ -517,10 +966,7 @@ export const AICookingTool: React.FC = () => {
   return (
     <div className="space-y-6">
       {!isAIConfigured && (
-        <ConfigNoticeBanner
-          title={ui.backendMissingTitle}
-          message={ui.backendMissingMsg}
-        />
+        <ConfigNoticeBanner title={ui.notConfiguredTitle} message={ui.notConfiguredMsg} />
       )}
 
       {/* Dish-First Hero Composer */}
@@ -530,14 +976,12 @@ export const AICookingTool: React.FC = () => {
         <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-5">
           <div className="space-y-1">
             <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-amber-300 flex items-center gap-1.5">
-              <ChefHat className="w-3.5 h-3.5" /> {ui.brandTag}
+              <ChefHat className="w-3.5 h-3.5" /> {ui.chefBadge}
             </p>
-            <h3 className="font-[family-name:var(--font-display)] text-xl sm:text-2xl font-extrabold text-white">
+            <h3 className="font-[family-name:var(--font-display)] text-xl sm:text-2xl font-extrabold text-white break-words">
               {ui.heroTitle}
             </h3>
-            <p className="text-xs sm:text-sm text-white/65 leading-relaxed">
-              {ui.heroSubtitle}
-            </p>
+            <p className="text-xs sm:text-sm text-white/65 leading-relaxed">{ui.heroSubtitle}</p>
           </div>
           <div className="hidden sm:block shrink-0">
             <LifewiseRobot mood={loading ? 'thinking' : recipe ? 'celebrating' : 'waving'} size={86} accentColor="#fbbf24" />
@@ -568,20 +1012,21 @@ export const AICookingTool: React.FC = () => {
               className="lw-btn-sheen inline-flex items-center justify-center gap-2 rounded-2xl px-6 py-3 bg-gradient-to-r from-amber-300 via-amber-400 to-yellow-500 text-[#2b1702] font-bold text-sm shadow-[0_12px_28px_rgba(245,158,11,0.3)] cursor-pointer disabled:opacity-45 shrink-0"
             >
               {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-              <span>{loading ? ui.generatingBtn : ui.generateBtn}</span>
+              <span>{loading ? ui.generating : ui.generate}</span>
             </button>
           </div>
 
+          {/* Options Row: Cuisine · Veg / Non-Veg · Servings */}
           <div className="flex flex-wrap items-center gap-2.5">
             <select
               value={cuisine}
               onChange={(e) => setCuisine(e.target.value)}
-              aria-label={ui.cuisineLabel}
+              aria-label={ui.cuisinePrefix}
               className="rounded-xl bg-white/8 border border-white/15 px-3 py-2 text-xs font-medium text-white focus:outline-none focus:border-amber-300/60"
             >
               {CUISINES.map((c) => (
                 <option key={c} value={c} className="bg-slate-900">
-                  {ui.cuisineLabel}: {CUISINE_LABEL_MAP[language][c] || c}
+                  {ui.cuisinePrefix}: {ui.cuisines[c] || c}
                 </option>
               ))}
             </select>
@@ -603,7 +1048,7 @@ export const AICookingTool: React.FC = () => {
                   }`}
                 >
                   {opt === 'Vegetarian' && <Leaf className="w-3 h-3" />}
-                  <span>{opt === 'Non-Vegetarian' ? ui.dietNonVeg : opt === 'Vegetarian' ? ui.dietVeg : ui.dietAny}</span>
+                  <span>{opt === 'Non-Vegetarian' ? ui.dietNonVeg : opt === 'Vegetarian' ? ui.dietVeg : ui.dietAll}</span>
                 </button>
               ))}
             </div>
@@ -633,36 +1078,40 @@ export const AICookingTool: React.FC = () => {
         </form>
       </div>
 
-      {/* Error Notice with Retry button */}
+      {/* Error Notice with localized Retry */}
       {error && (
-        <div className="rounded-2xl bg-rose-500/12 border border-rose-400/35 p-4 text-xs sm:text-sm text-rose-100 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-start gap-2.5 min-w-0 flex-1">
+        <div className="rounded-2xl bg-rose-500/12 border border-rose-400/35 p-4 text-xs sm:text-sm text-rose-100 flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-start gap-2.5 flex-1 min-w-[200px]">
             <AlertCircle className="w-4 h-4 text-rose-300 shrink-0 mt-0.5" />
-            <span className="leading-relaxed">{error}</span>
+            <span className="break-words">{error}</span>
           </div>
-          {dishQuery.trim() && (
+          {lastAttemptParams && (
             <button
               type="button"
-              onClick={() => generateRecipe()}
-              className="rounded-xl bg-white/12 hover:bg-white/20 border border-white/20 px-3 py-1.5 text-xs font-semibold text-white cursor-pointer shrink-0"
+              onClick={() => generateRecipe(lastAttemptParams)}
+              className="rounded-xl bg-rose-400/20 hover:bg-rose-400/30 border border-rose-300/35 px-3 py-1.5 text-xs font-bold text-rose-50 inline-flex items-center gap-1.5 cursor-pointer shrink-0"
             >
-              {ui.retryBtn}
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>{ui.retryBtn}</span>
             </button>
           )}
         </div>
       )}
 
-      {/* Dish Suggestions Grid */}
+      {/* Attractive Dish Suggestions Grid */}
       <div className="space-y-3">
-        <p className="text-xs font-bold uppercase tracking-wider text-amber-200/80">
-          {ui.popularTitle}
-        </p>
+        <div className="flex items-center justify-between">
+          <p className="text-xs font-bold uppercase tracking-wider text-amber-200/80">
+            {ui.popularTitle}
+          </p>
+        </div>
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
           {SUGGESTED_DISHES.map((dish) => {
-            const displayDishName = DISH_LABEL_MAP[language][dish.name] || dish.name;
+            const localizedName = ui.dishNames[dish.name] || dish.name;
+            const localizedTag = ui.dishTags[dish.tag] || dish.tag;
             const isSelected =
               dishQuery.toLowerCase() === dish.name.toLowerCase() ||
-              dishQuery === displayDishName;
+              dishQuery.toLowerCase() === localizedName.toLowerCase();
             return (
               <motion.button
                 key={dish.name}
@@ -671,10 +1120,10 @@ export const AICookingTool: React.FC = () => {
                 whileTap={{ scale: 0.98 }}
                 disabled={loading}
                 onClick={() => {
-                  setDishQuery(displayDishName);
+                  setDishQuery(localizedName);
                   setCuisine(dish.cuisine);
                   setDietPref(dish.diet);
-                  generateRecipe({ dish: displayDishName, cuisine: dish.cuisine, diet: dish.diet });
+                  generateRecipe({ dish: localizedName, cuisine: dish.cuisine, diet: dish.diet });
                 }}
                 className={`group relative overflow-hidden rounded-2xl border p-3.5 text-left transition cursor-pointer disabled:opacity-60 bg-gradient-to-br ${dish.gradient} ${
                   isSelected
@@ -701,10 +1150,8 @@ export const AICookingTool: React.FC = () => {
                     <Utensils className="w-3.5 h-3.5 opacity-70" style={{ color: dish.accent }} />
                   </div>
                   <div>
-                    <p className="text-xs font-bold text-white leading-snug break-words">{displayDishName}</p>
-                    <p className="text-[10px] text-white/60 truncate mt-0.5">
-                      {CUISINE_LABEL_MAP[language][dish.cuisine] || dish.cuisine}
-                    </p>
+                    <p className="text-xs font-bold text-white leading-tight break-words">{localizedName}</p>
+                    <p className="text-[10px] text-white/60 break-words mt-0.5">{localizedTag}</p>
                   </div>
                 </div>
               </motion.button>
@@ -717,7 +1164,7 @@ export const AICookingTool: React.FC = () => {
       {loading && (
         <div className="rounded-3xl border border-amber-300/20 bg-white/5 p-10 text-center space-y-3">
           <Loader2 className="w-8 h-8 animate-spin text-amber-300 mx-auto" />
-          <p className="text-sm font-semibold text-white">
+          <p className="text-sm font-semibold text-white break-words">
             {ui.loadingTitle(dishQuery, servings)}
           </p>
           <p className="text-xs text-white/55">{ui.loadingSub}</p>
@@ -728,7 +1175,7 @@ export const AICookingTool: React.FC = () => {
       <AnimatePresence mode="wait">
         {recipe && !loading && (
           <motion.div
-            key={`${recipe.language}-${recipe.dishName}-${recipe.baseServings}`}
+            key={`${recipe.dishName}-${recipe.language}-${recipe.baseServings}`}
             initial={{ opacity: 0, y: 18 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -12 }}
@@ -757,7 +1204,7 @@ export const AICookingTool: React.FC = () => {
                   <div className="relative z-10 flex flex-col items-center">
                     <LifewiseRobot mood="celebrating" size={140} accentColor={heroTheme.accent} />
                     <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-amber-200/95 mt-2 text-center drop-shadow">
-                      {rui.preparedBy}
+                      {recipeUi.preparedBy}
                     </p>
                   </div>
                 </div>
@@ -772,41 +1219,41 @@ export const AICookingTool: React.FC = () => {
                             : 'bg-rose-500/25 text-rose-200 border border-rose-400/35'
                         }`}
                       >
-                        {rui.dietLabels[recipe.diet]}
+                        {recipe.dietLabel || (recipe.diet === 'Vegetarian' ? recipeUi.vegTag : recipeUi.nonVegTag)}
                       </span>
                       <span className="rounded-full bg-amber-400/20 text-amber-200 border border-amber-300/30 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider">
                         {recipe.cuisine}
                       </span>
                       <span className="rounded-full bg-white/10 text-white/80 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider">
-                        {rui.difficultyLabels[recipe.difficulty]}
+                        {recipe.difficultyLabel || recipeUi.difficultyLabels[recipe.difficulty]}
                       </span>
                     </div>
                     <h2 className="font-[family-name:var(--font-display)] text-2xl sm:text-3xl font-extrabold text-white break-words">
                       {recipe.dishName}
                     </h2>
-                    <p className="text-xs sm:text-sm text-white/80 leading-relaxed break-words">{recipe.description}</p>
+                    <p className="text-xs sm:text-sm text-white/75 leading-relaxed break-words">{recipe.description}</p>
                   </div>
 
                   {/* Time & Dynamic Servings Bar */}
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-2">
                     <div className="rounded-xl bg-white/6 border border-white/10 p-2.5">
-                      <p className="text-[10px] text-white/55 font-semibold leading-snug">{rui.prep}</p>
+                      <p className="text-[10px] text-white/55 uppercase font-semibold">{recipeUi.prep}</p>
                       <p className="text-sm font-bold text-white flex items-center gap-1 mt-0.5">
-                        <Clock className="w-3.5 h-3.5 text-amber-300 shrink-0" /> {recipe.prepTimeMinutes}{rui.minShort}
+                        <Clock className="w-3.5 h-3.5 text-amber-300 shrink-0" /> {recipe.prepTimeMinutes} {recipeUi.minShort}
                       </p>
                     </div>
                     <div className="rounded-xl bg-white/6 border border-white/10 p-2.5">
-                      <p className="text-[10px] text-white/55 font-semibold leading-snug">{rui.cook}</p>
+                      <p className="text-[10px] text-white/55 uppercase font-semibold">{recipeUi.cook}</p>
                       <p className="text-sm font-bold text-white flex items-center gap-1 mt-0.5">
-                        <Flame className="w-3.5 h-3.5 text-orange-300 shrink-0" /> {recipe.cookTimeMinutes}{rui.minShort}
+                        <Flame className="w-3.5 h-3.5 text-orange-300 shrink-0" /> {recipe.cookTimeMinutes} {recipeUi.minShort}
                       </p>
                     </div>
                     <div className="rounded-xl bg-white/6 border border-white/10 p-2.5">
-                      <p className="text-[10px] text-white/55 font-semibold leading-snug">{rui.total}</p>
-                      <p className="text-sm font-bold text-white mt-0.5">{recipe.totalTimeMinutes} {rui.minLabel}</p>
+                      <p className="text-[10px] text-white/55 uppercase font-semibold">{recipeUi.total}</p>
+                      <p className="text-sm font-bold text-white mt-0.5">{recipe.totalTimeMinutes} {recipeUi.minShort}</p>
                     </div>
                     <div className="rounded-xl bg-amber-400/12 border border-amber-300/30 p-2.5 flex flex-col justify-between">
-                      <p className="text-[10px] text-amber-200 font-semibold leading-snug">{rui.servingsLabel}</p>
+                      <p className="text-[10px] text-amber-200 uppercase font-semibold">{recipeUi.servingsLabel}</p>
                       <div className="flex items-center justify-between mt-0.5">
                         <button
                           type="button"
@@ -837,15 +1284,15 @@ export const AICookingTool: React.FC = () => {
                       className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 bg-gradient-to-r from-amber-300 to-yellow-500 text-[#2b1702] text-xs font-bold cursor-pointer"
                     >
                       {savedToLibrary ? <BookmarkCheck className="w-3.5 h-3.5" /> : <BookmarkPlus className="w-3.5 h-3.5" />}
-                      <span>{savedToLibrary ? rui.savedBtn : rui.saveBtn}</span>
+                      <span>{savedToLibrary ? ui.savedBtn : ui.saveBtn}</span>
                     </button>
                     <button
                       type="button"
-                      onClick={() => generateRecipe({ dish: recipe.dishName, servings: displayServings, targetLang: language })}
+                      onClick={() => generateRecipe({ dish: recipe.dishName, servings: displayServings })}
                       className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 bg-white/10 hover:bg-white/18 border border-white/15 text-white text-xs font-semibold cursor-pointer"
                     >
                       <RefreshCw className="w-3.5 h-3.5" />
-                      <span>{ui.regenerateBtn}</span>
+                      <span>{ui.regenerate}</span>
                     </button>
                     <button
                       type="button"
@@ -853,7 +1300,7 @@ export const AICookingTool: React.FC = () => {
                       className="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 bg-white/8 hover:bg-white/15 border border-white/12 text-white/85 text-xs font-semibold cursor-pointer"
                     >
                       {copiedList ? <Check className="w-3.5 h-3.5 text-emerald-300" /> : <Copy className="w-3.5 h-3.5" />}
-                      <span>{copiedList ? rui.copiedBtn : rui.copyBtn}</span>
+                      <span>{copiedList ? ui.copied : ui.copyList}</span>
                     </button>
                   </div>
                 </div>
@@ -865,9 +1312,9 @@ export const AICookingTool: React.FC = () => {
               {/* Left: Interactive Ingredient Checklist */}
               <div className="lg:col-span-5 rounded-3xl bg-white/6 border border-white/12 p-5 space-y-4">
                 <div>
-                  <h3 className="font-bold text-white text-base">{rui.ingredientsTitle}</h3>
-                  <p className="text-[11px] text-amber-200/80 mt-0.5">
-                    {rui.scaledSub(displayServings, checkedCount, recipe.ingredients.length)}
+                  <h3 className="font-bold text-white text-base">{recipeUi.ingredientsTitle}</h3>
+                  <p className="text-[11px] text-amber-200/80">
+                    {recipeUi.ingredientsSub(displayServings, checkedCount, recipe.ingredients.length)}
                   </p>
                 </div>
 
@@ -881,7 +1328,7 @@ export const AICookingTool: React.FC = () => {
                 <ul className="space-y-2">
                   {recipe.ingredients.map((ing, idx) => {
                     const checked = Boolean(checkedIngredients[idx]);
-                    const qtyText = formatQuantity(ing.quantity, scaleFactor, rui.toTaste);
+                    const qtyText = formatQuantity(ing.quantity, scaleFactor, recipeUi.toTaste);
                     return (
                       <li key={`${ing.name}-${idx}`}>
                         <button
@@ -915,7 +1362,7 @@ export const AICookingTool: React.FC = () => {
                             )}
                             {ing.substitute && (
                               <p className="text-[11px] text-cyan-200/80 mt-0.5 break-words">
-                                {rui.altLabel}: {ing.substitute}
+                                {recipeUi.altLabel}: {ing.substitute}
                               </p>
                             )}
                           </div>
@@ -929,7 +1376,7 @@ export const AICookingTool: React.FC = () => {
               {/* Right: Step-by-Step Cooking Instructions */}
               <div className="lg:col-span-7 space-y-4">
                 <div className="rounded-3xl bg-white/6 border border-white/12 p-5 space-y-3.5">
-                  <h3 className="font-bold text-white text-base">{rui.stepsTitle}</h3>
+                  <h3 className="font-bold text-white text-base">{recipeUi.stepsTitle}</h3>
                   <div className="space-y-3">
                     {recipe.steps.map((step) => {
                       const done = Boolean(doneSteps[step.stepNumber]);
@@ -960,11 +1407,11 @@ export const AICookingTool: React.FC = () => {
                               </h4>
                               {step.durationMinutes && (
                                 <span className="text-[11px] font-semibold text-amber-200 bg-amber-400/15 px-2 py-0.5 rounded-full shrink-0">
-                                  ~{step.durationMinutes} {rui.minLabel}
+                                  ~{step.durationMinutes} {recipeUi.minShort}
                                 </span>
                               )}
                             </div>
-                            <p className="text-xs sm:text-sm text-white/80 leading-relaxed break-words">
+                            <p className="text-xs sm:text-sm text-white/78 leading-relaxed break-words">
                               {step.instruction}
                             </p>
                           </div>
@@ -979,11 +1426,11 @@ export const AICookingTool: React.FC = () => {
                   {recipe.tips.length > 0 && (
                     <div className="rounded-2xl bg-amber-500/10 border border-amber-300/25 p-4 space-y-2">
                       <h4 className="text-xs font-bold uppercase tracking-wider text-amber-200 flex items-center gap-1.5">
-                        <Lightbulb className="w-4 h-4 shrink-0" /> {rui.tipsTitle}
+                        <Lightbulb className="w-4 h-4 shrink-0" /> {recipeUi.tipsTitle}
                       </h4>
-                      <ul className="space-y-1.5 text-xs text-amber-50/90 leading-relaxed">
-                        {recipe.tips.map((tip, idx) => (
-                          <li key={idx} className="break-words">• {tip}</li>
+                      <ul className="space-y-1.5 text-xs text-amber-50/90 leading-relaxed break-words">
+                        {recipe.tips.map((tip, i) => (
+                          <li key={i}>• {tip}</li>
                         ))}
                       </ul>
                     </div>
@@ -991,15 +1438,15 @@ export const AICookingTool: React.FC = () => {
 
                   <div className="rounded-2xl bg-white/6 border border-white/12 p-4 space-y-2.5">
                     <h4 className="text-xs font-bold uppercase tracking-wider text-white/70">
-                      {rui.nutritionTitle}
+                      {recipeUi.nutritionTitle}
                     </h4>
                     <div className="grid grid-cols-2 gap-2 text-xs">
                       {[
-                        [rui.calories, recipe.nutritionPerServing.calories],
-                        [rui.protein, recipe.nutritionPerServing.protein],
-                        [rui.carbs, recipe.nutritionPerServing.carbs],
-                        [rui.fat, recipe.nutritionPerServing.fat],
-                        [rui.fiber, recipe.nutritionPerServing.fiber],
+                        [recipeUi.calories, recipe.nutritionPerServing.calories],
+                        [recipeUi.protein, recipe.nutritionPerServing.protein],
+                        [recipeUi.carbs, recipe.nutritionPerServing.carbs],
+                        [recipeUi.fat, recipe.nutritionPerServing.fat],
+                        [recipeUi.fiber, recipe.nutritionPerServing.fiber],
                       ].map(([k, v]) => (
                         <div key={k} className="rounded-lg bg-black/25 px-2.5 py-1.5 flex justify-between gap-2">
                           <span className="text-white/55 truncate">{k}</span>
@@ -1007,31 +1454,31 @@ export const AICookingTool: React.FC = () => {
                         </div>
                       ))}
                     </div>
-                    <p className="text-[10px] text-white/45 leading-relaxed">{rui.nutritionNote}</p>
+                    <p className="text-[10px] text-white/45 break-words">{recipeUi.nutritionNote}</p>
                   </div>
                 </div>
 
-                {/* Serving Suggestions, Storage & Food Safety Notes */}
-                {(recipe.servingSuggestions || recipe.storageNotes || recipe.safetyNotes) && (
+                {/* Serving, Storage & Food Safety Notes */}
+                {(recipe.servingSuggestions || recipe.storageInstructions || recipe.foodSafetyNote) && (
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     {recipe.servingSuggestions && (
                       <div className="rounded-2xl bg-white/5 border border-white/10 p-3.5 space-y-1">
-                        <h4 className="text-[11px] font-bold text-amber-200">{rui.servingSuggestionsTitle}</h4>
-                        <p className="text-xs text-white/75 leading-relaxed break-words">{recipe.servingSuggestions}</p>
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-amber-200">{recipeUi.servingTitle}</p>
+                        <p className="text-xs text-white/80 leading-relaxed break-words">{recipe.servingSuggestions}</p>
                       </div>
                     )}
-                    {recipe.storageNotes && (
+                    {recipe.storageInstructions && (
                       <div className="rounded-2xl bg-white/5 border border-white/10 p-3.5 space-y-1">
-                        <h4 className="text-[11px] font-bold text-cyan-200">{rui.storageTitle}</h4>
-                        <p className="text-xs text-white/75 leading-relaxed break-words">{recipe.storageNotes}</p>
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-cyan-200">{recipeUi.storageTitle}</p>
+                        <p className="text-xs text-white/80 leading-relaxed break-words">{recipe.storageInstructions}</p>
                       </div>
                     )}
-                    {recipe.safetyNotes && (
-                      <div className="rounded-2xl bg-emerald-500/8 border border-emerald-300/20 p-3.5 space-y-1">
-                        <h4 className="text-[11px] font-bold text-emerald-200 flex items-center gap-1">
-                          <ShieldCheck className="w-3.5 h-3.5 shrink-0" /> {rui.safetyTitle}
-                        </h4>
-                        <p className="text-xs text-emerald-50/80 leading-relaxed break-words">{recipe.safetyNotes}</p>
+                    {recipe.foodSafetyNote && (
+                      <div className="rounded-2xl bg-emerald-500/8 border border-emerald-400/20 p-3.5 space-y-1">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-200 flex items-center gap-1">
+                          <ShieldAlert className="w-3.5 h-3.5 shrink-0" /> {recipeUi.safetyTitle}
+                        </p>
+                        <p className="text-xs text-emerald-50/85 leading-relaxed break-words">{recipe.foodSafetyNote}</p>
                       </div>
                     )}
                   </div>
@@ -1041,18 +1488,18 @@ export const AICookingTool: React.FC = () => {
 
             {/* Inline AI Cooking Assistant Follow-Up Q&A */}
             <div className="rounded-3xl bg-white/6 border border-amber-200/20 p-5 space-y-3">
-              <h3 className="text-sm font-bold text-white flex items-center gap-2">
+              <h3 className="text-sm font-bold text-white flex items-center gap-2 break-words">
                 <Sparkles className="w-4 h-4 text-amber-300 shrink-0" />
-                <span className="break-words">{ui.askTitle(recipe.dishName)}</span>
+                <span>{ui.askTitle(recipe.dishName)}</span>
               </h3>
 
               <div className="flex flex-wrap gap-1.5">
-                {ui.quickQuestions.map((q) => (
+                {ui.followUpChips.map((q) => (
                   <button
                     key={q}
                     type="button"
                     onClick={() => setQaInput(q)}
-                    className="rounded-full bg-white/8 hover:bg-white/15 px-3 py-1 text-[11px] text-white/80 cursor-pointer"
+                    className="rounded-full bg-white/8 hover:bg-white/15 px-3 py-1 text-[11px] text-white/80 cursor-pointer text-left"
                   >
                     {q}
                   </button>

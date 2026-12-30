@@ -1,17 +1,22 @@
 # Dependencies
 node_modules/
 
-# Build output
+# Build output & caches
 dist/
+dist-ssr/
+.vite/
+*.tsbuildinfo
 
 # Environment variables (keep secrets out of git!)
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
 
 # Logs
 *.log
 npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
 
 # OS / Editor
 .DS_Store
@@ -19,5 +24,5 @@ Thumbs.db
 .vscode/
 .idea/
 
-# Local raw video backups (keep unoptimized originals off GitHub)
+# Local raw unoptimized video backups (optimized playback videos live in public/assets/)
 scripts/video-backup/

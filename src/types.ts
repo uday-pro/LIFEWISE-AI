@@ -118,6 +118,7 @@ export interface LibraryItem {
   summary: string;
   body?: string;
   tags: string[];
+  language?: LanguageCode;
   fileName?: string;
   fileSize?: number;
   storagePath?: string;

@@ -210,28 +210,33 @@ Deno.serve(async (req: Request) => {
   }
 
   const langCode = body.language === 'te' ? 'te' : body.language === 'hi' ? 'hi' : 'en';
-  const languageDirective =
-    langCode === 'te'
-      ? 'CRITICAL LANGUAGE RULE: Respond ENTIRELY in natural, everyday Telugu using Telugu script (తెలుగు). Every heading, ingredient name, quantity label, measurement unit, preparation note, substitution, cooking step, tip, nutrition label, and explanation must be in Telugu script. Even if the user writes in English or Hindi, output strictly in Telugu. Do NOT switch to English (except JSON structural keys when JSON output is requested).'
-      : langCode === 'hi'
-      ? 'CRITICAL LANGUAGE RULE: Respond ENTIRELY in natural, everyday Hindi using Devanagari script (हिन्दी). Every heading, ingredient name, quantity label, measurement unit, preparation note, substitution, cooking step, tip, nutrition label, and explanation must be in Devanagari script. Even if the user writes in English or Telugu, output strictly in Hindi. Do NOT switch to English (except JSON structural keys when JSON output is requested).'
-      : 'LANGUAGE RULE: Respond clearly and naturally in English.';
+  const languageName = langCode === 'te' ? 'Telugu' : langCode === 'hi' ? 'Hindi' : 'English';
 
-  const baseSystemInstruction =
+  // Enforce selected global output language EVEN when the caller provides a custom systemInstruction.
+  // (Translate task manages its own explicit source→target instruction in the prompt.)
+  const mandatoryLanguageRule =
+    body.task === 'translate'
+      ? ''
+      : langCode === 'te'
+      ? '\n\nMANDATORY OUTPUT LANGUAGE: Telugu (te). Write ALL human-readable content, headings, titles, descriptions, ingredient names, measurements/units, preparation steps, cooking instructions, tips, substitutions, nutrition notes, and explanations ENTIRELY in natural everyday Telugu using Telugu script (తెలుగు). Do NOT switch to English. If JSON is requested, keep JSON keys in English exactly as specified, but write EVERY string value in Telugu script.'
+      : langCode === 'hi'
+      ? '\n\nMANDATORY OUTPUT LANGUAGE: Hindi (hi). Write ALL human-readable content, headings, titles, descriptions, ingredient names, measurements/units, preparation steps, cooking instructions, tips, substitutions, nutrition notes, and explanations ENTIRELY in natural everyday Hindi using Devanagari script (हिन्दी). Do NOT switch to English. If JSON is requested, keep JSON keys in English exactly as specified, but write EVERY string value in Devanagari script.'
+      : '\n\nMANDATORY OUTPUT LANGUAGE: English (en). Write all human-readable content in clear, natural English.';
+
+  const baseInstruction =
     typeof body.systemInstruction === 'string' && body.systemInstruction.trim()
       ? body.systemInstruction.trim()
-      : 'You are LIFEWISE AI, a helpful, clear, safety-conscious everyday life assistant. Never fabricate live news, claim medical diagnoses, or guarantee a message/URL is 100% safe.';
+      : `You are LIFEWISE AI, a helpful, clear, safety-conscious everyday life assistant. Respond in ${languageName}. Never fabricate live news, claim medical diagnoses, or guarantee a message/URL is 100% safe.`;
 
-  // ALWAYS enforce selected language even when the caller passes a custom systemInstruction!
-  const systemInstruction = `${baseSystemInstruction}\n\n${languageDirective}`;
+  const systemInstruction = `${baseInstruction}${mandatoryLanguageRule}`;
 
   const requestBody = {
     model: MODEL,
     system_instruction: systemInstruction,
     input: inputBlocks,
     generation_config: {
-      temperature: body.task === 'news-summary' ? 0.3 : 0.7,
-      max_output_tokens: 2048,
+      temperature: body.task === 'news-summary' ? 0.3 : body.task === 'cooking' ? 0.55 : 0.7,
+      max_output_tokens: body.task === 'cooking' ? 3072 : 2048,
     },
   };
 
