@@ -18,3 +18,6 @@ npm-debug.log*
 Thumbs.db
 .vscode/
 .idea/
+
+# Local raw video backups (keep unoptimized originals off GitHub)
+scripts/video-backup/

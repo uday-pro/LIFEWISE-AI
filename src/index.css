@@ -14,11 +14,15 @@ html {
   font-size: calc(16px * var(--lw-font-scale));
   scroll-behavior: smooth;
   overflow-x: clip;
+  overscroll-behavior-x: none;
+  touch-action: pan-y pinch-zoom;
 }
 
 body {
   font-family: var(--font-sans);
   overflow-x: clip;
+  overscroll-behavior-x: none;
+  touch-action: pan-y pinch-zoom;
   min-height: 100svh;
   background-color: #051417;
   color: #f8fafc;
@@ -142,16 +146,18 @@ html.lw-reduced-motion *::after {
   pointer-events: none;
 }
 
-.lw-glass-card:hover {
-  transform: translateY(-5px);
-  border-color: rgba(255, 255, 255, 0.28);
-  box-shadow:
-    0 28px 64px rgba(0, 0, 0, 0.48),
-    inset 0 1px 0 rgba(255, 255, 255, 0.3);
-}
+@media (hover: hover) and (pointer: fine) {
+  .lw-glass-card:hover {
+    transform: translateY(-5px);
+    border-color: rgba(255, 255, 255, 0.28);
+    box-shadow:
+      0 28px 64px rgba(0, 0, 0, 0.48),
+      inset 0 1px 0 rgba(255, 255, 255, 0.3);
+  }
 
-.lw-glass-card:hover::before {
-  opacity: 1;
+  .lw-glass-card:hover::before {
+    opacity: 1;
+  }
 }
 
 /* Seamless edge feather mask for 3D CGI studio dioramas */

@@ -4,6 +4,7 @@ import {
   ArrowRight,
   Compass,
   ImagePlus,
+  MessageSquareText,
   Mic,
   MicOff,
   Send,
@@ -15,6 +16,7 @@ import { HUB_MAP, TOOLS } from '../data/hubs';
 import { useApp } from '../contexts/AppContext';
 import { callLifewiseAI, fileToBase64, isAIConfigured } from '../services/aiService';
 import { detectSmartRoute } from '../services/smartRouter';
+import { detectTextLanguage, getSpeechLocale, speakInLanguage } from '../services/speechService';
 import { generateId } from '../services/storageService';
 import type { ChatMessage } from '../types';
 import { LifewiseRobot } from './LifewiseRobot';
@@ -89,7 +91,7 @@ export const GlobalAssistant: React.FC = () => {
 
     try {
       const rec = new SpeechRec();
-      rec.lang = language === 'te' ? 'te-IN' : language === 'hi' ? 'hi-IN' : 'en-US';
+      rec.lang = getSpeechLocale(language);
       rec.interimResults = false;
       rec.maxAlternatives = 1;
       rec.onresult = (event) => {
@@ -126,11 +128,11 @@ export const GlobalAssistant: React.FC = () => {
   }, [assistantOpen, assistantVoiceAutoStart]);
 
   const speakText = (text: string) => {
-    if (!('speechSynthesis' in window)) return;
-    window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(text);
-    utter.lang = language === 'te' ? 'te-IN' : language === 'hi' ? 'hi-IN' : 'en-US';
-    window.speechSynthesis.speak(utter);
+    setVoiceError(null);
+    const res = speakInLanguage(text, language, { autoDetectScript: true });
+    if (!res.spoken && res.warning) {
+      setVoiceError(res.warning);
+    }
   };
 
   const handleAttach = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -176,11 +178,12 @@ export const GlobalAssistant: React.FC = () => {
       }
     }
 
+    const effectiveLang = detectTextLanguage(text, language);
     const res = await callLifewiseAI({
       task: 'chat',
       prompt: text || 'Describe what is in this image and how LIFEWISE AI can help.',
-      language,
-      context: `Active hub: ${activeHub}`,
+      language: effectiveLang,
+      context: `Active hub: ${activeHub}. Respond strictly in ${effectiveLang === 'te' ? 'natural Telugu script (తెలుగు)' : effectiveLang === 'hi' ? 'natural Hindi Devanagari script (हिन्दी)' : 'English'}.`,
       ...imgPayload,
     });
 
@@ -236,13 +239,14 @@ export const GlobalAssistant: React.FC = () => {
 
   return (
     <>
-      {/* Floating Glowing Robot / Mic Orb */}
+      {/* Floating Right Button: Message / Chat Assistant (Left side stays Voice Assistant) */}
       <motion.button
         type="button"
         onClick={() => setAssistantOpen(true)}
         whileHover={{ scale: 1.08 }}
         whileTap={{ scale: 0.94 }}
-        aria-label={t('assistant.title')}
+        aria-label="Open Message Assistant"
+        title="Message Assistant"
         className="fixed bottom-5 right-5 sm:bottom-7 sm:right-7 z-40 group cursor-pointer"
       >
         <span
@@ -251,7 +255,7 @@ export const GlobalAssistant: React.FC = () => {
           aria-hidden="true"
         />
         <span className="relative flex items-center justify-center w-14 h-14 sm:w-16 sm:h-16 rounded-full border-2 border-cyan-200/80 bg-gradient-to-br from-teal-400/90 via-cyan-500/85 to-indigo-600/85 shadow-[0_12px_36px_rgba(34,211,238,0.45)]">
-          <Mic className="w-6 h-6 sm:w-7 sm:h-7 text-white drop-shadow" />
+          <MessageSquareText className="w-6 h-6 sm:w-7 sm:h-7 text-white drop-shadow" />
         </span>
       </motion.button>
 

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertCircle,
@@ -12,6 +12,12 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
+import {
+  detectTextLanguage,
+  getLocalizedVoicePhrases,
+  getSpeechLocale,
+  speakInLanguage,
+} from '../services/speechService';
 import { executeVoiceCommand } from '../services/voiceCommandEngine';
 import type { HubId, LanguageCode, ToolId } from '../types';
 
@@ -46,51 +52,14 @@ type SpeechRecognitionLike = {
   onend: (() => void) | null;
 };
 
-const SPEECH_LOCALES: Record<LanguageCode, string> = {
-  en: 'en-IN',
-  te: 'te-IN',
-  hi: 'hi-IN',
+const STATUS_COLORS: Record<SimpleVoiceStatus, { color: string; glow: string }> = {
+  ready: { color: '#94a3b8', glow: 'rgba(148,163,184,0.2)' },
+  listening: { color: '#38bdf8', glow: 'rgba(56,189,248,0.48)' },
+  processing: { color: '#a78bfa', glow: 'rgba(167,139,250,0.52)' },
+  opening: { color: '#34d399', glow: 'rgba(52,211,153,0.56)' },
+  completed: { color: '#2dd4bf', glow: 'rgba(45,212,191,0.52)' },
+  error: { color: '#f87171', glow: 'rgba(248,113,113,0.52)' },
 };
-
-const EXAMPLE_COMMANDS = [
-  'Prepare biryani',
-  'How to prepare veg biryani?',
-  'Make chicken curry',
-  'Plan a trip to Hyderabad',
-  'Show my saved files',
-  "Show today's news",
-  'Translate hello into Telugu',
-];
-
-const STATUS_META: Record<SimpleVoiceStatus, { label: string; color: string; glow: string }> = {
-  ready: { label: 'Ready', color: '#94a3b8', glow: 'rgba(148,163,184,0.2)' },
-  listening: { label: 'Listening', color: '#38bdf8', glow: 'rgba(56,189,248,0.48)' },
-  processing: { label: 'Processing', color: '#a78bfa', glow: 'rgba(167,139,250,0.52)' },
-  opening: { label: 'Opening feature', color: '#34d399', glow: 'rgba(52,211,153,0.56)' },
-  completed: { label: 'Completed', color: '#2dd4bf', glow: 'rgba(45,212,191,0.52)' },
-  error: { label: 'Error', color: '#f87171', glow: 'rgba(248,113,113,0.52)' },
-};
-
-function friendlyMicError(code?: string): { message: string; fatal: boolean } {
-  switch (code) {
-    case 'not-allowed':
-    case 'permission-denied':
-      return { message: 'Microphone permission denied. Please allow microphone access in your browser.', fatal: true };
-    case 'audio-capture':
-      return { message: 'No microphone found. Please connect a microphone and try again.', fatal: true };
-    case 'service-not-allowed':
-      return { message: 'Speech recognition is unavailable in this browser.', fatal: true };
-    case 'language-not-supported':
-      return { message: 'Selected language is not supported by your browser. Try English.', fatal: true };
-    case 'network':
-      return { message: 'Internet connection is needed for voice recognition.', fatal: false };
-    case 'no-speech':
-    case 'aborted':
-      return { message: '', fatal: false };
-    default:
-      return { message: 'Could not hear clearly. Please try again.', fatal: false };
-  }
-}
 
 function getSpeechCtor(): (new () => SpeechRecognitionLike) | null {
   if (typeof window === 'undefined') return null;
@@ -102,11 +71,10 @@ function getSpeechCtor(): (new () => SpeechRecognitionLike) | null {
 }
 
 /**
- * Simple, friendly LIFEWISE AI Voice Assistant.
- * - NO wake word required ("Hey Jarvis" completely removed)
- * - NO developer logs or technical diagnostics in the UI
- * - Clear human-friendly states: Listening, Processing, Opening feature, Completed
- * - Directly executes commands and passes extracted data (dish, destination, translation, task)
+ * Simple Multilingual Voice Assistant (English, Telugu, Hindi).
+ * - Uses shared `AppContext.language` strictly for STT locale (`te-IN`, `hi-IN`, `en-IN`),
+ *   native intent detection, localized replies, AND real matching-voice TTS playback.
+ * - Never silently falls back to English recognition or English TTS for Telugu/Hindi!
  */
 export const GlobalVoiceCommand: React.FC = () => {
   const {
@@ -121,13 +89,16 @@ export const GlobalVoiceCommand: React.FC = () => {
     triggerRobotCelebrate,
   } = useApp();
 
+  const phrases = useMemo(() => getLocalizedVoicePhrases(language), [language]);
+
   const [panelOpen, setPanelOpen] = useState(false);
   const [status, setStatus] = useState<SimpleVoiceStatus>('ready');
   const [voiceReplies, setVoiceReplies] = useState(true);
   const [liveTranscript, setLiveTranscript] = useState('');
-  const [message, setMessage] = useState('Tap the microphone and speak naturally — no wake word needed.');
+  const [message, setMessage] = useState(phrases.ready);
   const [manualText, setManualText] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [ttsWarning, setTtsWarning] = useState<string | null>(null);
   const [pendingConfirm, setPendingConfirm] = useState<{ summary: string; execute: () => void } | null>(null);
 
   const enabledRef = useRef(false);
@@ -146,18 +117,19 @@ export const GlobalVoiceCommand: React.FC = () => {
 
   const silenceTimerRef = useRef<number | null>(null);
   const restartTimerRef = useRef<number | null>(null);
-  const ttsWatchdogRef = useRef<number | null>(null);
   const startFnRef = useRef<() => void>(() => {});
 
   useEffect(() => { activeToolRef.current = activeTool; }, [activeTool]);
   useEffect(() => { activeHubRef.current = activeHub; }, [activeHub]);
-  useEffect(() => { langRef.current = language; }, [language]);
+  useEffect(() => {
+    langRef.current = language;
+    if (status === 'ready') setMessage(getLocalizedVoicePhrases(language).ready);
+  }, [language, status]);
   useEffect(() => { voiceRepliesRef.current = voiceReplies; }, [voiceReplies]);
 
   const clearTimers = useCallback(() => {
     if (silenceTimerRef.current !== null) { window.clearTimeout(silenceTimerRef.current); silenceTimerRef.current = null; }
     if (restartTimerRef.current !== null) { window.clearTimeout(restartTimerRef.current); restartTimerRef.current = null; }
-    if (ttsWatchdogRef.current !== null) { window.clearTimeout(ttsWatchdogRef.current); ttsWatchdogRef.current = null; }
   }, []);
 
   const stopRec = useCallback(() => {
@@ -170,11 +142,7 @@ export const GlobalVoiceCommand: React.FC = () => {
       rec.onresult = null;
       rec.onerror = null;
       rec.onend = null;
-      try {
-        rec.abort ? rec.abort() : rec.stop();
-      } catch {
-        // ignore
-      }
+      try { rec.abort ? rec.abort() : rec.stop(); } catch { /* ignore */ }
     }
   }, []);
 
@@ -208,10 +176,6 @@ export const GlobalVoiceCommand: React.FC = () => {
   }, []);
 
   const afterReply = useCallback(() => {
-    if (ttsWatchdogRef.current !== null) {
-      window.clearTimeout(ttsWatchdogRef.current);
-      ttsWatchdogRef.current = null;
-    }
     speakingRef.current = false;
     executingRef.current = false;
     if (!enabledRef.current) {
@@ -223,41 +187,48 @@ export const GlobalVoiceCommand: React.FC = () => {
   }, [scheduleRestart]);
 
   const speak = useCallback(
-    (text: string) => {
+    (text: string, preferredLangOverride?: LanguageCode) => {
       lastSpokenRef.current = text;
       setMessage(text);
+      setTtsWarning(null);
 
-      if (!voiceRepliesRef.current || !('speechSynthesis' in window) || !text.trim()) {
-        window.setTimeout(afterReply, 500);
+      if (!voiceRepliesRef.current || !text.trim()) {
+        window.setTimeout(afterReply, 450);
         return;
       }
 
       speakingRef.current = true;
       stopRec();
-      window.speechSynthesis.cancel();
 
-      const utter = new SpeechSynthesisUtterance(text);
-      utter.lang = SPEECH_LOCALES[langRef.current];
-      utter.rate = 1.02;
-
-      let settled = false;
-      const done = () => {
-        if (settled) return;
-        settled = true;
-        afterReply();
-      };
-
-      utter.onend = done;
-      utter.onerror = done;
-      ttsWatchdogRef.current = window.setTimeout(done, Math.min(14000, Math.max(2500, text.length * 80)));
-
-      try {
-        window.speechSynthesis.speak(utter);
-      } catch {
-        done();
+      const res = speakInLanguage(text, preferredLangOverride || langRef.current, {
+        autoDetectScript: true,
+        onDone: afterReply,
+      });
+      if (!res.spoken && res.warning) {
+        setTtsWarning(res.warning);
       }
     },
     [afterReply, stopRec]
+  );
+
+  const localizedConfirmation = useCallback(
+    (result: ReturnType<typeof executeVoiceCommand>, effectiveLang: LanguageCode): string => {
+      const lp = getLocalizedVoicePhrases(effectiveLang);
+      if (effectiveLang === 'en') return result.confirmation;
+      if (result.intent === 'COOKING_INTENT' && result.extractedPayload) {
+        return lp.cookingReady(result.extractedPayload);
+      }
+      if (result.intent === 'TRAVEL_INTENT' && result.extractedPayload) {
+        return lp.travelReady(result.extractedPayload);
+      }
+      if (result.intent === 'TRANSLATOR_INTENT') {
+        return lp.translatorReady;
+      }
+      if (result.destination === 'Home') return lp.home;
+      if (result.intent === 'GENERAL_AI_QUESTION') return lp.askingAI;
+      return lp.opening(result.destination);
+    },
+    []
   );
 
   const runCommand = useCallback(
@@ -273,9 +244,14 @@ export const GlobalVoiceCommand: React.FC = () => {
       interimBufRef.current = '';
       setLiveTranscript('');
 
+      // Respect typed/spoken script (Telugu / Hindi / English) automatically!
+      const effectiveLang = detectTextLanguage(text, langRef.current);
+      const lp = getLocalizedVoicePhrases(effectiveLang);
+
       executingRef.current = true;
       stopRec();
       setErrorMsg(null);
+      setTtsWarning(null);
       setPendingConfirm(null);
       setStatus('processing');
 
@@ -290,19 +266,19 @@ export const GlobalVoiceCommand: React.FC = () => {
             else setAssistantOpen(true);
           },
           getActiveTool: () => activeToolRef.current,
-          stopVoiceMode: (msg) => turnOff('ready', msg),
+          stopVoiceMode: () => turnOff('ready', lp.stopped),
           stopSpeaking: () => {
             if ('speechSynthesis' in window) window.speechSynthesis.cancel();
             afterReply();
           },
-          repeatLast: () => speak(lastSpokenRef.current || 'I have not replied yet.'),
-          speakSlower: () => speak('Okay, I will speak more clearly.'),
+          repeatLast: () => speak(lastSpokenRef.current || lp.ready, effectiveLang),
+          speakSlower: () => speak(effectiveLang === 'te' ? 'సరే, నెమ్మదిగా చెప్తాను.' : effectiveLang === 'hi' ? 'ठीक है, मैं धीरे बोलूँगा।' : 'Okay, I will speak more clearly.', effectiveLang),
           cancelCurrent: () => setLiveTranscript(''),
           readPage: () => {
             const dialog = document.querySelector('[role="dialog"]:not([aria-label="Voice Assistant"])');
             const target = dialog || document.querySelector('main');
             const content = (target?.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 800);
-            speak(content || 'There is nothing visible to read right now.');
+            speak(content || lp.ready, effectiveLang);
           },
           scrollPage: (dir) => {
             const amount = dir === 'down' ? 460 : -460;
@@ -314,7 +290,6 @@ export const GlobalVoiceCommand: React.FC = () => {
           celebrate: triggerRobotCelebrate,
         },
         {
-          // Simple direct mode — NO wake word required!
           bypassWakeWord: true,
           lastExecuted: lastExecRef.current,
           dedupeWindowMs: 2200,
@@ -327,7 +302,7 @@ export const GlobalVoiceCommand: React.FC = () => {
 
       if (result.handledSessionControl) {
         if (result.route === 'action:speakSlower' || result.route === 'action:cancelCurrent') {
-          speak(result.confirmation);
+          speak(result.confirmation, effectiveLang);
         } else {
           executingRef.current = false;
         }
@@ -340,26 +315,28 @@ export const GlobalVoiceCommand: React.FC = () => {
       }
 
       if (result.status === 'error') {
-        setErrorMsg("Sorry, I didn't understand that. Try saying \"Prepare biryani\" or \"Plan a trip to Hyderabad\".");
+        setErrorMsg(lp.noMatch);
         setStatus('error');
-        speak("Sorry, I didn't understand that. Please try again.");
+        speak(lp.noMatch, effectiveLang);
         return;
       }
+
+      const confirmationText = localizedConfirmation(result, effectiveLang);
 
       if (result.didNavigate) {
         setStatus('opening');
         setPanelOpen(false);
         window.setTimeout(() => {
           setStatus('completed');
-          speak(result.confirmation || `Opening ${result.destination}.`);
+          speak(confirmationText, effectiveLang);
         }, 160);
         return;
       }
 
       setStatus('completed');
-      speak(result.confirmation || 'Done.');
+      speak(confirmationText, effectiveLang);
     },
-    [afterReply, closeTool, openTool, setActiveHub, setAssistantOpen, speak, stopRec, triggerRobotCelebrate, turnOff]
+    [afterReply, closeTool, localizedConfirmation, openTool, setActiveHub, setAssistantOpen, speak, stopRec, triggerRobotCelebrate, turnOff]
   );
 
   const scheduleFlush = useCallback(
@@ -380,10 +357,11 @@ export const GlobalVoiceCommand: React.FC = () => {
 
   const startListening = useCallback(() => {
     if (!enabledRef.current || speakingRef.current || executingRef.current) return;
+    const lp = getLocalizedVoicePhrases(langRef.current);
 
     const SpeechRec = getSpeechCtor();
     if (!SpeechRec) {
-      setErrorMsg('Voice input is not supported in this browser. Try Chrome or Edge, or type below.');
+      setErrorMsg(lp.notSupported);
       turnOff('error');
       return;
     }
@@ -394,12 +372,13 @@ export const GlobalVoiceCommand: React.FC = () => {
     try {
       rec = new SpeechRec();
     } catch {
-      setErrorMsg('Could not start voice recognition.');
+      setErrorMsg(lp.notSupported);
       turnOff('error');
       return;
     }
 
-    rec.lang = SPEECH_LOCALES[langRef.current];
+    // Strictly respect selected language locale (te-IN / hi-IN / en-IN)
+    rec.lang = getSpeechLocale(langRef.current);
     rec.continuous = true;
     rec.interimResults = true;
     rec.maxAlternatives = 1;
@@ -408,7 +387,7 @@ export const GlobalVoiceCommand: React.FC = () => {
       if (myId !== instanceIdRef.current) return;
       setErrorMsg(null);
       setStatus('listening');
-      setMessage('Listening... Say what you want to do.');
+      setMessage(getLocalizedVoicePhrases(langRef.current).listening);
     };
 
     rec.onspeechend = () => {
@@ -436,18 +415,25 @@ export const GlobalVoiceCommand: React.FC = () => {
       } else if (interim.trim()) {
         interimBufRef.current = interim.trim();
         setLiveTranscript(`${finalBufRef.current} ${interimBufRef.current}`.trim());
-        scheduleFlush(1000);
+        scheduleFlush(1050);
       }
     };
 
     rec.onerror = (ev) => {
       if (myId !== instanceIdRef.current) return;
-      const info = friendlyMicError(ev.error);
-      if (info.fatal) {
-        setErrorMsg(info.message);
-        turnOff('error', info.message);
-      } else if (info.message) {
-        setErrorMsg(info.message);
+      const lpNow = getLocalizedVoicePhrases(langRef.current);
+      if (ev.error === 'not-allowed' || ev.error === 'permission-denied') {
+        setErrorMsg(lpNow.micDenied);
+        turnOff('error', lpNow.micDenied);
+      } else if (ev.error === 'language-not-supported' || ev.error === 'service-not-allowed') {
+        setErrorMsg(lpNow.notSupported);
+        turnOff('error', lpNow.notSupported);
+      } else if (ev.error === 'audio-capture') {
+        const msg = 'No microphone found. Please connect a microphone and try again.';
+        setErrorMsg(msg);
+        turnOff('error', msg);
+      } else if (ev.error === 'network') {
+        setErrorMsg('Internet connection is needed for voice recognition.');
       }
     };
 
@@ -472,7 +458,7 @@ export const GlobalVoiceCommand: React.FC = () => {
       rec.start();
     } catch {
       recRef.current = null;
-      setErrorMsg('Could not access the microphone. Please check permissions.');
+      setErrorMsg(lp.micDenied);
       turnOff('error');
     }
   }, [runCommand, scheduleFlush, scheduleRestart, stopRec, turnOff]);
@@ -481,11 +467,25 @@ export const GlobalVoiceCommand: React.FC = () => {
     startFnRef.current = startListening;
   }, [startListening]);
 
+  // If user switches global language while mic is listening, immediately restart STT in the new locale
+  const prevLangRef = useRef<LanguageCode>(language);
+  useEffect(() => {
+    if (prevLangRef.current !== language) {
+      prevLangRef.current = language;
+      if (enabledRef.current && !speakingRef.current && !executingRef.current) {
+        stopRec();
+        scheduleRestart(220);
+      }
+    }
+  }, [language, scheduleRestart, stopRec]);
+
   const toggleMic = () => {
+    const lp = getLocalizedVoicePhrases(langRef.current);
     if (enabledRef.current) {
-      turnOff('ready', 'Voice assistant stopped. Tap the microphone anytime.');
+      turnOff('ready', lp.stopped);
     } else {
       setErrorMsg(null);
+      setTtsWarning(null);
       enabledRef.current = true;
       executingRef.current = false;
       speakingRef.current = false;
@@ -505,12 +505,13 @@ export const GlobalVoiceCommand: React.FC = () => {
 
   useEffect(() => () => turnOff('ready'), [turnOff]);
 
-  const meta = STATUS_META[status];
+  const style = STATUS_COLORS[status];
+  const label = phrases.status[status];
   const isListeningOrBusy = status === 'listening' || status === 'processing' || status === 'opening' || status === 'completed';
 
   return (
     <>
-      {/* Simple Floating Voice Button */}
+      {/* Left Floating Voice Assistant Button */}
       <div className="fixed bottom-5 left-5 sm:bottom-7 sm:left-7 z-40 flex items-center gap-2.5">
         <motion.button
           type="button"
@@ -521,15 +522,15 @@ export const GlobalVoiceCommand: React.FC = () => {
           aria-expanded={panelOpen}
           className="relative w-14 h-14 sm:w-16 sm:h-16 rounded-full flex items-center justify-center lw-glass cursor-pointer"
           style={{
-            borderColor: meta.color,
-            boxShadow: `0 12px 30px rgba(0,0,0,0.45), 0 0 ${isListeningOrBusy ? 24 : 10}px ${meta.glow}`,
+            borderColor: style.color,
+            boxShadow: `0 12px 30px rgba(0,0,0,0.45), 0 0 ${isListeningOrBusy ? 24 : 10}px ${style.glow}`,
           }}
         >
           {status === 'listening' && (
             <motion.span
               aria-hidden="true"
               className="pointer-events-none absolute -inset-1.5 rounded-full border"
-              style={{ borderColor: meta.color }}
+              style={{ borderColor: style.color }}
               animate={{ scale: [1, 1.18, 1], opacity: [0.7, 0.15, 0.7] }}
               transition={{ duration: 1.4, repeat: Infinity }}
             />
@@ -542,7 +543,7 @@ export const GlobalVoiceCommand: React.FC = () => {
                 <motion.span
                   key={i}
                   className="w-[3px] rounded-full"
-                  style={{ backgroundColor: meta.color }}
+                  style={{ backgroundColor: style.color }}
                   animate={{ height: [6, 18 * w, 6] }}
                   transition={{ duration: 0.65 + i * 0.1, repeat: Infinity }}
                 />
@@ -561,12 +562,12 @@ export const GlobalVoiceCommand: React.FC = () => {
               exit={{ opacity: 0, x: -8 }}
               className="lw-glass rounded-full pl-3 pr-1.5 py-1.5 flex items-center gap-2 text-xs"
             >
-              <span className="font-semibold whitespace-nowrap" style={{ color: meta.color }}>
-                {meta.label}
+              <span className="font-semibold whitespace-nowrap" style={{ color: style.color }}>
+                {label}
               </span>
               <button
                 type="button"
-                onClick={() => turnOff('ready', 'Voice assistant stopped.')}
+                onClick={() => turnOff('ready', phrases.stopped)}
                 aria-label="Stop listening"
                 className="rounded-full bg-rose-500 hover:bg-rose-400 text-white px-2.5 py-1 text-[10px] font-bold uppercase cursor-pointer"
               >
@@ -577,7 +578,7 @@ export const GlobalVoiceCommand: React.FC = () => {
         </AnimatePresence>
       </div>
 
-      {/* Clean, Simple Voice Panel (No technical logs or wake-word clutter) */}
+      {/* Multilingual Voice Panel */}
       <AnimatePresence>
         {panelOpen && (
           <motion.section
@@ -587,7 +588,7 @@ export const GlobalVoiceCommand: React.FC = () => {
             transition={{ duration: 0.2 }}
             role="dialog"
             aria-label="Voice Assistant"
-            className="fixed bottom-24 left-4 right-4 sm:right-auto sm:left-7 sm:bottom-28 sm:w-[370px] max-h-[72svh] overflow-y-auto z-[60] lw-glass-dark rounded-3xl p-4 border border-cyan-200/20 shadow-2xl space-y-3"
+            className="fixed bottom-24 left-4 right-4 sm:right-auto sm:left-7 sm:bottom-28 sm:w-[380px] max-h-[72svh] overflow-y-auto z-[60] lw-glass-dark rounded-3xl p-4 border border-cyan-200/20 shadow-2xl space-y-3"
           >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -618,10 +619,9 @@ export const GlobalVoiceCommand: React.FC = () => {
               </div>
             </div>
 
-            {/* Clean status & reply bubble */}
             <div className="rounded-2xl bg-white/6 border border-white/10 p-3 text-xs text-white/90 space-y-1.5">
-              <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider" style={{ color: meta.color }}>
-                <span>{meta.label}</span>
+              <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider" style={{ color: style.color }}>
+                <span>{label} · {getSpeechLocale(language)}</span>
                 <button
                   type="button"
                   onClick={() => {
@@ -637,6 +637,12 @@ export const GlobalVoiceCommand: React.FC = () => {
               {liveTranscript && <p className="text-cyan-200 italic">“{liveTranscript}…”</p>}
               <p className="leading-relaxed">{message}</p>
             </div>
+
+            {ttsWarning && (
+              <p className="rounded-xl bg-amber-500/14 border border-amber-300/35 px-3 py-2 text-[11px] text-amber-100">
+                {ttsWarning}
+              </p>
+            )}
 
             {errorMsg && (
               <p className="rounded-xl bg-rose-500/14 border border-rose-400/35 px-3 py-2 text-[11px] text-rose-100">
@@ -683,19 +689,14 @@ export const GlobalVoiceCommand: React.FC = () => {
               }`}
             >
               {enabledRef.current || status === 'listening' ? (
-                <>
-                  <MicOff className="w-4 h-4" /> Stop Listening
-                </>
+                <><MicOff className="w-4 h-4" /> Stop Listening</>
               ) : (
-                <>
-                  <Mic className="w-4 h-4" /> Start Listening
-                </>
+                <><Mic className="w-4 h-4" /> Start Listening</>
               )}
             </button>
 
-            {/* Simple natural command suggestions */}
             <div className="flex flex-wrap gap-1.5">
-              {EXAMPLE_COMMANDS.map((cmd) => (
+              {phrases.examples.map((cmd) => (
                 <button
                   key={cmd}
                   type="button"
@@ -721,7 +722,7 @@ export const GlobalVoiceCommand: React.FC = () => {
                 type="text"
                 value={manualText}
                 onChange={(e) => setManualText(e.target.value)}
-                placeholder='Type e.g. "Prepare biryani"'
+                placeholder={language === 'te' ? 'తెలుగులో టైప్ చేయండి...' : language === 'hi' ? 'हिन्दी में टाइप करें...' : 'Type e.g. "Prepare biryani"'}
                 className="flex-1 rounded-xl bg-white/8 border border-white/15 px-3 py-2 text-xs text-white placeholder:text-white/40 focus:outline-none focus:border-cyan-300/60"
               />
               <button

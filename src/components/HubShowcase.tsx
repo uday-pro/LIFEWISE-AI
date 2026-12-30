@@ -14,6 +14,8 @@ import { useApp } from '../contexts/AppContext';
 import type { HubId, ToolId } from '../types';
 import { HubIllustration } from './HubIllustration';
 import { HubTransitionOverlay } from './HubTransitionOverlay';
+import { RobotCarrierTransition, type CarrierPhase } from './RobotCarrierTransition';
+import { RobotFeatureLauncher, type RobotLaunchTarget } from './RobotFeatureLauncher';
 import { ToolIcon } from './ToolIcon';
 
 export const HubShowcase: React.FC = () => {
@@ -29,13 +31,158 @@ export const HubShowcase: React.FC = () => {
     setAuthModalOpen,
   } = useApp();
 
-  const hub = HUB_MAP[activeHub];
+  const [displayedHub, setDisplayedHub] = useState<HubId>(activeHub);
+  const [carrierPhase, setCarrierPhase] = useState<CarrierPhase>('idle');
+  const [carrierFrom, setCarrierFrom] = useState<HubId>(activeHub);
+  const [carrierTo, setCarrierTo] = useState<HubId>(activeHub);
+  const [carrierDir, setCarrierDir] = useState<1 | -1>(1);
+
+  const hub = HUB_MAP[displayedHub];
   const [selectedMode, setSelectedMode] = useState<ToolId>(hub.tools[0]);
-  const touchStartX = useRef<number | null>(null);
+  const [robotLaunch, setRobotLaunch] = useState<RobotLaunchTarget | null>(null);
+  const [elevatedTool, setElevatedTool] = useState<ToolId | null>(null);
+  const carrierTimersRef = useRef<number[]>([]);
+  const launchTimerRef = useRef<number | null>(null);
+  const transitioningRef = useRef(false);
+  const pendingHubRef = useRef<HubId | null>(null);
+
+  // Passive scroll-vs-tap guard: ensures vertical scrolling on mobile NEVER triggers accidental hub/card clicks
+  const pointerDownPosRef = useRef<{ x: number; y: number } | null>(null);
+  const movedDuringTouchRef = useRef(false);
+
+  const handlePointerDownCapture = (e: React.PointerEvent) => {
+    if (e.pointerType === 'mouse') {
+      pointerDownPosRef.current = null;
+      movedDuringTouchRef.current = false;
+      return;
+    }
+    pointerDownPosRef.current = { x: e.clientX, y: e.clientY };
+    movedDuringTouchRef.current = false;
+  };
+
+  const handlePointerMoveCapture = (e: React.PointerEvent) => {
+    if (e.pointerType === 'mouse' || !pointerDownPosRef.current) return;
+    const dx = Math.abs(e.clientX - pointerDownPosRef.current.x);
+    const dy = Math.abs(e.clientY - pointerDownPosRef.current.y);
+    if (dx > 10 || dy > 10) {
+      movedDuringTouchRef.current = true;
+    }
+  };
+
+  const guardTap = (action: () => void) => {
+    if (movedDuringTouchRef.current) {
+      movedDuringTouchRef.current = false;
+      pointerDownPosRef.current = null;
+      return;
+    }
+    pointerDownPosRef.current = null;
+    action();
+  };
+
+  const clearCarrierTimers = () => {
+    carrierTimersRef.current.forEach((id) => window.clearTimeout(id));
+    carrierTimersRef.current = [];
+  };
 
   useEffect(() => {
-    setSelectedMode(hub.tools[0]);
-  }, [activeHub, hub.tools]);
+    setSelectedMode(HUB_MAP[displayedHub].tools[0]);
+  }, [displayedHub]);
+
+  // Trigger Robot-Carried 3D Board Transition for EVERY hub-to-hub pair (forward, reverse, direct jump!)
+  useEffect(() => {
+    if (activeHub === displayedHub && !transitioningRef.current) return;
+
+    if (accessibility.reducedMotion) {
+      setDisplayedHub(activeHub);
+      setCarrierPhase('idle');
+      return;
+    }
+
+    if (transitioningRef.current) {
+      // Prevent overlapping transitions — queue latest target cleanly
+      pendingHubRef.current = activeHub;
+      return;
+    }
+
+    const startTransition = (fromId: HubId, toId: HubId) => {
+      if (fromId === toId) return;
+      transitioningRef.current = true;
+      clearCarrierTimers();
+
+      const fromIdx = HUBS.findIndex((h) => h.id === fromId);
+      const toIdx = HUBS.findIndex((h) => h.id === toId);
+      let dir: 1 | -1 = toIdx >= fromIdx ? 1 : -1;
+      // Wrap feel: Plan → Scan feels forward; Scan → Plan feels reverse
+      if (fromId === 'plan' && toId === 'scan') dir = 1;
+      if (fromId === 'scan' && toId === 'plan') dir = -1;
+
+      setCarrierFrom(fromId);
+      setCarrierTo(toId);
+      setCarrierDir(dir);
+      setCarrierPhase('approach');
+
+      carrierTimersRef.current.push(
+        window.setTimeout(() => setCarrierPhase('lift'), 190),
+        window.setTimeout(() => setCarrierPhase('exit'), 390),
+        window.setTimeout(() => {
+          // Swap real hub content cleanly while off-screen
+          setDisplayedHub(toId);
+          setCarrierPhase('enter');
+        }, 720),
+        window.setTimeout(() => setCarrierPhase('place'), 1080),
+        window.setTimeout(() => {
+          setCarrierPhase('idle');
+          transitioningRef.current = false;
+          // If user clicked another hub mid-transition, smoothly honor the latest click!
+          if (pendingHubRef.current && pendingHubRef.current !== toId) {
+            const next = pendingHubRef.current;
+            pendingHubRef.current = null;
+            startTransition(toId, next);
+          } else {
+            pendingHubRef.current = null;
+          }
+        }, 1360)
+      );
+    };
+
+    startTransition(displayedHub, activeHub);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeHub, accessibility.reducedMotion]);
+
+  useEffect(() => () => {
+    clearCarrierTimers();
+    if (launchTimerRef.current !== null) window.clearTimeout(launchTimerRef.current);
+  }, []);
+
+  // Playful robot push/touch animation when opening any feature button
+  const launchFeatureWithRobot = (toolId: ToolId, el?: HTMLElement | null) => {
+    if (accessibility.reducedMotion || !el) {
+      openTool(toolId);
+      return;
+    }
+    const rect = el.getBoundingClientRect();
+    const targetX = rect.left + rect.width / 2;
+    const targetY = rect.top + rect.height / 2;
+    const startX = window.innerWidth * 0.52;
+    const startY = Math.max(120, Math.min(window.innerHeight * 0.36, 320));
+
+    setElevatedTool(toolId);
+    setRobotLaunch({
+      id: `${toolId}-${Date.now()}`,
+      startX,
+      startY,
+      targetX,
+      targetY,
+      accentHex: hub.accentHex,
+    });
+
+    if (launchTimerRef.current !== null) window.clearTimeout(launchTimerRef.current);
+    launchTimerRef.current = window.setTimeout(() => {
+      openTool(toolId);
+      setElevatedTool(null);
+      window.setTimeout(() => setRobotLaunch(null), 160);
+    }, 280);
+  };
 
   const navigateStep = (delta: number) => {
     const idx = HUBS.findIndex((h) => h.id === activeHub);
@@ -43,20 +190,7 @@ export const HubShowcase: React.FC = () => {
     setActiveHub(HUBS[nextIdx].id);
   };
 
-  const handleTouchStart = (e: React.TouchEvent) => {
-    touchStartX.current = e.touches[0].clientX;
-  };
-
-  const handleTouchEnd = (e: React.TouchEvent) => {
-    if (touchStartX.current === null) return;
-    const diff = e.changedTouches[0].clientX - touchStartX.current;
-    touchStartX.current = null;
-    if (Math.abs(diff) > 55) {
-      navigateStep(diff < 0 ? 1 : -1);
-    }
-  };
-
-  // Extra quick rows in Plan & Save right panel (matching Screenshot 6!)
+  // Extra quick rows in Plan & Save right panel
   const planExtraRows = [
     {
       key: 'saved-scans',
@@ -77,33 +211,35 @@ export const HubShowcase: React.FC = () => {
   return (
     <div
       className="relative z-10 mx-auto max-w-[1440px] px-4 sm:px-8 pt-2 pb-24"
-      onTouchStart={handleTouchStart}
-      onTouchEnd={handleTouchEnd}
-      style={{ perspective: 1200 }}
+      style={{ touchAction: 'pan-y pinch-zoom' }}
+      onPointerDownCapture={handlePointerDownCapture}
+      onPointerMoveCapture={handlePointerMoveCapture}
     >
-      {/* Hub-specific one-shot cinematic transition overlay (never blocks input) */}
-      <HubTransitionOverlay activeHub={activeHub} reducedMotion={accessibility.reducedMotion} />
+      {/* Robot Feature-Opening Interaction Overlay */}
+      <RobotFeatureLauncher launch={robotLaunch} />
+      {/* Hub-specific one-shot cinematic light transition overlay */}
+      <HubTransitionOverlay activeHub={displayedHub} reducedMotion={accessibility.reducedMotion} />
 
-      {/* CINEMATIC HERO SECTION — 3D Depth + Blur-to-Sharp Reveal */}
+      {/* Full Main-Workspace Robot-Pushing 3D Hub Transition (portaled to body!) */}
+      <RobotCarrierTransition
+        phase={carrierPhase}
+        fromHub={carrierFrom}
+        toHub={carrierTo}
+        direction={carrierDir}
+        titleFor={(id) => t(HUB_MAP[id].titleKey)}
+        taglineFor={(id) => t(HUB_MAP[id].taglineKey)}
+        descFor={(id) => t(HUB_MAP[id].descKey)}
+        toolLabelFor={(k) => t(k)}
+      />
+
+      {/* CINEMATIC HERO SECTION — fades gently while robot carries boards */}
       <AnimatePresence mode="wait">
         <motion.section
           key={hub.id}
-          initial={
-            accessibility.reducedMotion
-              ? { opacity: 0 }
-              : { opacity: 0, scale: 0.968, y: 16, rotateX: 2.2, filter: 'blur(7px)' }
-          }
-          animate={
-            accessibility.reducedMotion
-              ? { opacity: 1 }
-              : { opacity: 1, scale: 1, y: 0, rotateX: 0, filter: 'blur(0px)' }
-          }
-          exit={
-            accessibility.reducedMotion
-              ? { opacity: 0 }
-              : { opacity: 0, scale: 1.02, y: -10, filter: 'blur(5px)' }
-          }
-          transition={{ duration: accessibility.reducedMotion ? 0.18 : 0.4, ease: [0.22, 1, 0.36, 1] }}
+          initial={{ opacity: accessibility.reducedMotion ? 0 : 0.2 }}
+          animate={{ opacity: carrierPhase === 'lift' || carrierPhase === 'exit' || carrierPhase === 'enter' ? 0.14 : 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: accessibility.reducedMotion ? 0.18 : 0.28, ease: [0.22, 1, 0.36, 1] }}
           className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-6 items-center min-h-[calc(100svh-180px)]"
         >
           {/* LEFT COLUMN: Title, Tagline, Description, Pills, Stat */}
@@ -174,11 +310,11 @@ export const HubShowcase: React.FC = () => {
                     <button
                       key={toolId}
                       type="button"
-                      onClick={() => {
+                      onClick={(e) => {
                         setSelectedMode(toolId);
-                        if (hub.id === 'plan') openTool(toolId);
+                        if (hub.id === 'plan') launchFeatureWithRobot(toolId, e.currentTarget);
                       }}
-                      onDoubleClick={() => openTool(toolId)}
+                      onDoubleClick={(e) => launchFeatureWithRobot(toolId, e.currentTarget)}
                       className={`w-full flex items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition cursor-pointer border ${
                         active
                           ? 'bg-white/14 text-white shadow-lg'
@@ -235,7 +371,7 @@ export const HubShowcase: React.FC = () => {
                   type="button"
                   whileHover={{ scale: 1.02, y: -1 }}
                   whileTap={{ scale: 0.98 }}
-                  onClick={() => openTool(selectedMode)}
+                  onClick={(e) => launchFeatureWithRobot(selectedMode, e.currentTarget)}
                   className={`lw-btn-sheen w-full rounded-xl py-3.5 px-4 text-sm font-bold shadow-lg bg-gradient-to-r ${hub.buttonGradient} ${hub.buttonTextClass} cursor-pointer inline-flex items-center justify-center gap-2 border border-white/25`}
                   style={{ boxShadow: `0 14px 34px ${hub.accentSoft}, inset 0 1px 0 rgba(255,255,255,0.45)` }}
                 >
@@ -253,7 +389,7 @@ export const HubShowcase: React.FC = () => {
         <div className="inline-flex items-center gap-3 sm:gap-4">
           <button
             type="button"
-            onClick={() => navigateStep(-1)}
+            onClick={() => guardTap(() => navigateStep(-1))}
             aria-label="Previous Hub"
             className="w-9 h-9 rounded-full border border-white/25 bg-white/8 hover:bg-white/18 flex items-center justify-center text-white transition cursor-pointer"
           >
@@ -267,7 +403,7 @@ export const HubShowcase: React.FC = () => {
                 <button
                   key={h.id}
                   type="button"
-                  onClick={() => setActiveHub(h.id as HubId)}
+                  onClick={() => guardTap(() => setActiveHub(h.id as HubId))}
                   aria-label={t(h.navKey)}
                   title={t(h.navKey)}
                   className="relative flex items-center justify-center cursor-pointer group"
@@ -292,7 +428,7 @@ export const HubShowcase: React.FC = () => {
 
           <button
             type="button"
-            onClick={() => navigateStep(1)}
+            onClick={() => guardTap(() => navigateStep(1))}
             aria-label="Next Hub"
             className="w-9 h-9 rounded-full border border-white/25 bg-white/8 hover:bg-white/18 flex items-center justify-center text-white transition cursor-pointer"
           >
@@ -345,9 +481,17 @@ export const HubShowcase: React.FC = () => {
                 type="button"
                 initial={{ opacity: 0, y: 18 }}
                 whileInView={{ opacity: 1, y: 0 }}
+                animate={
+                  elevatedTool === toolId
+                    ? { scale: 1.035, y: -6, rotateX: 4 }
+                    : { scale: 1, y: 0, rotateX: 0 }
+                }
                 viewport={{ once: true }}
-                transition={{ delay: idx * 0.06, duration: 0.35 }}
-                onClick={() => openTool(toolId)}
+                transition={{ delay: elevatedTool === toolId ? 0 : idx * 0.06, duration: elevatedTool === toolId ? 0.18 : 0.35 }}
+                onClick={(e) => {
+                  const targetEl = e.currentTarget;
+                  guardTap(() => launchFeatureWithRobot(toolId, targetEl));
+                }}
                 className={`lw-glass-card group text-left rounded-3xl p-6 flex flex-col justify-between gap-5 cursor-pointer border ${hub.borderGlow}`}
               >
                 <div className="space-y-4">
@@ -398,10 +542,12 @@ export const HubShowcase: React.FC = () => {
               <button
                 key={h.id}
                 type="button"
-                onClick={() => {
-                  setActiveHub(h.id);
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                }}
+                onClick={() =>
+                  guardTap(() => {
+                    setActiveHub(h.id);
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  })
+                }
                 className={`lw-glass-card rounded-2xl p-4 text-left cursor-pointer border ${
                   isActive ? 'border-white/40 bg-white/10' : 'border-white/10'
                 }`}

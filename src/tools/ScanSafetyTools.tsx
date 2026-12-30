@@ -9,6 +9,8 @@ import {
   Copy,
   FileText,
   Loader2,
+  Mic,
+  MicOff,
   ShieldAlert,
   Sparkles,
   Square,
@@ -17,6 +19,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { callLifewiseAI, fileToBase64, isAIConfigured } from '../services/aiService';
+import { speakInLanguage } from '../services/speechService';
 import { ConfigNoticeBanner } from '../components/ConfigNoticeBanner';
 
 /* ---------------- 1. SMART CAMERA ---------------- */
@@ -262,6 +265,13 @@ export const TranslatorTool: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [listening, setListening] = useState(false);
+  const [micError, setMicError] = useState<string | null>(null);
+  const recRef = useRef<{ stop: () => void } | null>(null);
+
+  useEffect(() => () => {
+    try { recRef.current?.stop(); } catch { /* ignore */ }
+  }, []);
 
   const handledTransRouteTsRef = useRef<number | null>(null);
 
@@ -303,8 +313,9 @@ export const TranslatorTool: React.FC = () => {
     setImageFile({ base64: conv.base64, mimeType: conv.mimeType, url: conv.dataUrl });
   };
 
-  const runTranslate = async () => {
-    if (!sourceText.trim() && !imageFile) return;
+  const runTranslate = async (overrideText?: string) => {
+    const textToTranslate = (overrideText ?? sourceText).trim();
+    if (!textToTranslate && !imageFile) return;
     setLoading(true);
     setError(null);
     const srcName = LANG_OPTIONS.find((l) => l.code === sourceLang)?.label || sourceLang;
@@ -314,7 +325,7 @@ export const TranslatorTool: React.FC = () => {
       task: 'translate',
       prompt: imageFile
         ? `Extract text from this image and translate it from ${srcName} to ${tgtName}. Return the extracted text and translation clearly.`
-        : `Translate the following text from ${srcName} to ${tgtName}. Only provide a clear, natural translation:\n\n${sourceText}`,
+        : `Translate the following text from ${srcName} to ${tgtName}. Only provide a clear, natural translation:\n\n${textToTranslate}`,
       imageBase64: imageFile?.base64,
       imageMimeType: imageFile?.mimeType,
     });
@@ -323,12 +334,95 @@ export const TranslatorTool: React.FC = () => {
     else setError(res.error || 'Translation request failed.');
   };
 
+  const stopMic = () => {
+    try { recRef.current?.stop(); } catch { /* ignore */ }
+    recRef.current = null;
+    setListening(false);
+  };
+
+  const toggleMic = () => {
+    if (listening) {
+      stopMic();
+      return;
+    }
+    setMicError(null);
+    const w = window as unknown as {
+      SpeechRecognition?: new () => {
+        lang: string;
+        interimResults: boolean;
+        maxAlternatives: number;
+        start: () => void;
+        stop: () => void;
+        onresult: ((ev: { results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null;
+        onerror: ((ev: { error?: string }) => void) | null;
+        onend: (() => void) | null;
+      };
+      webkitSpeechRecognition?: new () => {
+        lang: string;
+        interimResults: boolean;
+        maxAlternatives: number;
+        start: () => void;
+        stop: () => void;
+        onresult: ((ev: { results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null;
+        onerror: ((ev: { error?: string }) => void) | null;
+        onend: (() => void) | null;
+      };
+    };
+    const SpeechRec = w.SpeechRecognition || w.webkitSpeechRecognition;
+    if (!SpeechRec) {
+      setMicError('Speech recognition is not supported in this browser. Try Chrome or Edge.');
+      return;
+    }
+    try {
+      const rec = new SpeechRec();
+      rec.lang = LANG_OPTIONS.find((l) => l.code === sourceLang)?.speech || 'en-IN';
+      rec.interimResults = true;
+      rec.maxAlternatives = 1;
+      let capturedFinal = '';
+      rec.onresult = (event) => {
+        let interim = '';
+        for (let i = 0; i < event.results.length; i++) {
+          const t = event.results[i][0]?.transcript || '';
+          if (event.results[i].isFinal) capturedFinal += ` ${t}`;
+          else interim += t;
+        }
+        const display = `${capturedFinal} ${interim}`.trim();
+        if (display) setSourceText(display);
+      };
+      rec.onerror = (ev) => {
+        if (ev.error === 'not-allowed' || ev.error === 'permission-denied') {
+          setMicError('Microphone permission denied. Please allow mic access in your browser.');
+        } else if (ev.error !== 'no-speech' && ev.error !== 'aborted') {
+          setMicError(`Microphone error: ${ev.error}`);
+        }
+        setListening(false);
+        recRef.current = null;
+      };
+      rec.onend = () => {
+        setListening(false);
+        recRef.current = null;
+        const clean = capturedFinal.trim();
+        if (clean) {
+          setSourceText(clean);
+          runTranslate(clean);
+        }
+      };
+      recRef.current = rec;
+      setListening(true);
+      rec.start();
+    } catch {
+      setMicError('Could not start the microphone. Please check permissions.');
+      setListening(false);
+    }
+  };
+
   const speak = (text: string, code: string) => {
-    if (!('speechSynthesis' in window) || !text.trim()) return;
-    window.speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(text);
-    u.lang = LANG_OPTIONS.find((l) => l.code === code)?.speech || 'en-US';
-    window.speechSynthesis.speak(u);
+    if (!text.trim()) return;
+    setMicError(null);
+    const res = speakInLanguage(text, code, { autoDetectScript: false });
+    if (!res.spoken && res.warning) {
+      setMicError(res.warning);
+    }
   };
 
   return (
@@ -402,10 +496,24 @@ export const TranslatorTool: React.FC = () => {
             rows={5}
             value={sourceText}
             onChange={(e) => setSourceText(e.target.value)}
-            placeholder="Type or paste text to translate..."
+            placeholder="Type, paste, or tap the microphone to speak..."
             className="w-full bg-transparent text-sm text-white placeholder:text-white/40 focus:outline-none resize-none"
           />
-          <div className="flex justify-end">
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={toggleMic}
+              aria-label={listening ? 'Stop voice recording' : 'Speak text to translate'}
+              className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold border transition cursor-pointer ${
+                listening
+                  ? 'bg-rose-500 text-white border-rose-400 animate-pulse'
+                  : 'bg-white/10 hover:bg-white/18 text-emerald-200 border-white/15'
+              }`}
+            >
+              {listening ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
+              <span>{listening ? 'Stop Recording' : 'Speak'}</span>
+            </button>
+
             <button
               type="button"
               onClick={() => speak(sourceText, sourceLang)}
@@ -415,6 +523,11 @@ export const TranslatorTool: React.FC = () => {
               <span>{t('common.listen')}</span>
             </button>
           </div>
+          {micError && (
+            <p className="text-[11px] text-rose-200 bg-rose-500/15 border border-rose-400/30 rounded-lg px-2.5 py-1.5">
+              {micError}
+            </p>
+          )}
         </div>
 
         <div className="rounded-2xl bg-emerald-500/8 border border-emerald-300/25 p-4 flex flex-col justify-between gap-3">
@@ -457,7 +570,7 @@ export const TranslatorTool: React.FC = () => {
       <button
         type="button"
         disabled={loading || (!sourceText.trim() && !imageFile)}
-        onClick={runTranslate}
+        onClick={() => runTranslate()}
         className="inline-flex items-center gap-2 rounded-xl px-6 py-3 bg-gradient-to-r from-emerald-400 to-cyan-400 text-[#05241e] font-bold text-sm cursor-pointer disabled:opacity-40"
       >
         {loading && <Loader2 className="w-4 h-4 animate-spin" />}

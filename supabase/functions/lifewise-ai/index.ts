@@ -209,13 +209,21 @@ Deno.serve(async (req: Request) => {
     }
   }
 
-  const languageName =
-    body.language === 'te' ? 'Telugu' : body.language === 'hi' ? 'Hindi' : 'English';
+  const langCode = body.language === 'te' ? 'te' : body.language === 'hi' ? 'hi' : 'en';
+  const languageDirective =
+    langCode === 'te'
+      ? 'CRITICAL LANGUAGE RULE: Respond ENTIRELY in natural, everyday Telugu using Telugu script (తెలుగు). Every heading, ingredient name, quantity label, measurement unit, preparation note, substitution, cooking step, tip, nutrition label, and explanation must be in Telugu script. Even if the user writes in English or Hindi, output strictly in Telugu. Do NOT switch to English (except JSON structural keys when JSON output is requested).'
+      : langCode === 'hi'
+      ? 'CRITICAL LANGUAGE RULE: Respond ENTIRELY in natural, everyday Hindi using Devanagari script (हिन्दी). Every heading, ingredient name, quantity label, measurement unit, preparation note, substitution, cooking step, tip, nutrition label, and explanation must be in Devanagari script. Even if the user writes in English or Telugu, output strictly in Hindi. Do NOT switch to English (except JSON structural keys when JSON output is requested).'
+      : 'LANGUAGE RULE: Respond clearly and naturally in English.';
 
-  const systemInstruction =
+  const baseSystemInstruction =
     typeof body.systemInstruction === 'string' && body.systemInstruction.trim()
       ? body.systemInstruction.trim()
-      : `You are LIFEWISE AI, a helpful, clear, safety-conscious everyday life assistant. Respond in ${languageName}. Never fabricate live news, claim medical diagnoses, or guarantee a message/URL is 100% safe.`;
+      : 'You are LIFEWISE AI, a helpful, clear, safety-conscious everyday life assistant. Never fabricate live news, claim medical diagnoses, or guarantee a message/URL is 100% safe.';
+
+  // ALWAYS enforce selected language even when the caller passes a custom systemInstruction!
+  const systemInstruction = `${baseSystemInstruction}\n\n${languageDirective}`;
 
   const requestBody = {
     model: MODEL,

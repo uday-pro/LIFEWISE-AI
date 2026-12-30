@@ -38,9 +38,11 @@ const LifewiseShell: React.FC = () => {
           />
         )}
 
-        {/* Cinematic soft volumetric key light */}
+        {/* Cinematic soft volumetric key light (paused while intro video plays to avoid GPU contention) */}
         <div
-          className="pointer-events-none fixed top-[-14%] left-[18%] w-[64vw] h-[54vh] rounded-full blur-[110px] opacity-25 animate-lw-light-drift z-0"
+          className={`pointer-events-none fixed top-[-14%] left-[18%] w-[64vw] h-[54vh] rounded-full blur-[110px] opacity-25 z-0 ${
+            showIntro ? '' : 'animate-lw-light-drift'
+          }`}
           style={{
             background: `radial-gradient(ellipse, ${hub.accentHex}66 0%, transparent 70%)`,
           }}
@@ -50,13 +52,15 @@ const LifewiseShell: React.FC = () => {
         {/* Subtle cinema vignette framing */}
         <div className="pointer-events-none fixed inset-0 lw-vignette z-0" aria-hidden="true" />
 
-        {/* Main Application */}
-        <div className="relative z-10 flex flex-col min-h-[100svh]">
-          <TopNav />
-          <main className="flex-1">
-            <HubShowcase />
-          </main>
-        </div>
+        {/* Main Application (mounted once intro finishes so zero animations/timers compete with video decoding) */}
+        {!showIntro && (
+          <div className="relative z-10 flex flex-col min-h-[100svh]">
+            <TopNav />
+            <main className="flex-1">
+              <HubShowcase />
+            </main>
+          </div>
+        )}
 
         {/* Floating Global AI Assistant & Voice Orb */}
         {!showIntro && (

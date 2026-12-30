@@ -116,7 +116,7 @@ export function normalizeSpeechText(raw: string): string {
   return raw
     .toLowerCase()
     .replace(/[\u2018\u2019]/g, "'")
-    .replace(/[^\p{L}\p{N}\s'&,-]/gu, ' ')
+    .replace(/[^\p{L}\p{M}\p{N}\s'&,\u200C\u200D-]/gu, ' ')
     .replace(/\s+/g, ' ')
     .replace(/^[,\s-]+|[,\s-]+$/g, '')
     .trim();
@@ -326,7 +326,8 @@ export function detectVoiceIntent(rawTranscript: string): DetectedVoiceIntent {
   if (
     /^(?:go home|go to home|go to the home|go to home page|open home|open home page|return home|return to home|back to home|take me home|home page|home|go back|back)$/i.test(
       normalized
-    )
+    ) ||
+    /(?:హోమ్|హోం|వెనక్కి|होम|वापस)/u.test(commandRaw)
   ) {
     return {
       ...base,
@@ -334,6 +335,177 @@ export function detectVoiceIntent(rawTranscript: string): DetectedVoiceIntent {
       confidence: 'high',
       hubId: 'scan',
       label: 'Home',
+    };
+  }
+
+  // 4b) Native TELUGU natural-language intent recognition (preserves Telugu script!)
+  if (/[\u0C00-\u0C7F]/.test(commandRaw)) {
+    const cleanIndic = (s: string) =>
+      s
+        .replace(/[.,!?।;:"'()[\]{}]+/gu, ' ')
+        .replace(/\u200C|\u200D/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+    // Check explicit navigation intents like Library / News / Planner FIRST so words like "తెరవండి" never trigger cooking!
+    // Telugu Library
+    if (/(?:లైబ్రరీ|సేవ్\s*చేసిన|ఫైల్స్|ఫైళ్లు|డాక్యుమెంట్స్)/u.test(commandRaw)) {
+      return { ...base, category: 'LIBRARY_INTENT', confidence: 'high', toolId: 'library', hubId: 'plan', label: 'My Library' };
+    }
+    // Telugu News
+    if (/(?:వార్తలు|న్యూస్|తాజా\s*వార్తలు)/u.test(commandRaw)) {
+      return { ...base, category: 'NEWS_INTENT', confidence: 'high', toolId: 'live-news', hubId: 'today', label: 'Live News Center' };
+    }
+    // Telugu Cooking: e.g. "నాకు కూరగాయల బిర్యానీ ఎలా తయారు చేయాలో చెప్పండి"
+    // Note: Do NOT match bare "వండ" because "తెరవండి" ("open") contains the substring "వండ"!
+    if (/(?:బిర్యానీ|వంటకం|వంటలు|వంట\s|వంట$|వండండి|వండాలి|వండడం|వండే|తయారు\s*చేయ|రెసిపీ|కూర\s|కూర$|దోస|ఇడ్లీ|పులావ్|ఫ్రైడ్\s*రైస్|పాస్తా|పిజ్జా|పనీర్|సాంబార్)/u.test(commandRaw)) {
+      const cleanedDish = cleanIndic(
+        commandRaw.replace(
+          /(?:నాకు|దయచేసి|ఎలా\s*తయారు\s*చేయాలో\s*చెప్పండి|ఎలా\s*తయారు\s*చేయాలో|ఎలా\s*చేయాలి|చేయండి|చెప్పండి|తయారు\s*చేయండి|వండండి|వండాలి|రెసిపీ|ఇవ్వండి|చూపించండి)/gu,
+          ' '
+        )
+      );
+      return {
+        ...base,
+        category: 'COOKING_INTENT',
+        confidence: 'high',
+        toolId: 'cooking',
+        hubId: 'home',
+        extractedDish: cleanedDish.length >= 2 ? cleanedDish : cleanIndic(commandRaw),
+        autoSubmit: true,
+        label: 'AI Cooking',
+      };
+    }
+    // Telugu Travel: e.g. "హైదరాబాద్‌కు ప్రయాణం ప్లాన్ చేయండి"
+    if (/(?:ప్రయాణ|ట్రిప్|యాత్ర|విహార)/u.test(commandRaw)) {
+      const destRaw = cleanIndic(
+        commandRaw.replace(
+          /(?:నాకు|దయచేసి|ప్రయాణం|ప్రయాణాన్ని|ట్రిప్|యాత్ర|ప్లాన్\s*చేయండి|ప్లాన్|చేయండి|చూపించండి|చెప్పండి|వెళ్లాలి)/gu,
+          ' '
+        )
+      ).replace(/(?:కు|కి)$/u, '').trim();
+      return {
+        ...base,
+        category: 'TRAVEL_INTENT',
+        confidence: 'high',
+        toolId: 'travel',
+        hubId: 'today',
+        extractedDestination: destRaw || cleanIndic(commandRaw),
+        extractedText: destRaw || cleanIndic(commandRaw),
+        autoSubmit: true,
+        label: 'AI Travel Assistant',
+      };
+    }
+    // Telugu Planner / Reminders
+    if (/(?:గుర్తు\s*చేయ|టాస్క్|ప్లానర్|పని|షెడ్యూల్)/u.test(commandRaw)) {
+      const taskText = cleanIndic(commandRaw.replace(/(?:నాకు|గుర్తు\s*చేయండి|గుర్తు\s*చేయి|ప్లానర్‌లో\s*జోడించు|టాస్క్\s*జోడించు)/gu, ' '));
+      return { ...base, category: 'PLANNER_INTENT', confidence: 'high', toolId: 'planner', hubId: 'plan', extractedTaskTitle: taskText || cleanIndic(commandRaw), label: 'Daily Planner' };
+    }
+    // Telugu Money
+    if (/(?:ఖర్చు|డబ్బు|బడ్జెట్|ఆదాయం|సేవింగ్స్)/u.test(commandRaw)) {
+      return { ...base, category: 'MONEY_MANAGEMENT_INTENT', confidence: 'high', toolId: 'money', hubId: 'home', label: 'Money Management' };
+    }
+    // Telugu Translator
+    if (/(?:అనువదించ|అనువాదం|ట్రాన్స్‌లేట్|ట్రాన్స్లేట్)/u.test(commandRaw)) {
+      return { ...base, category: 'TRANSLATOR_INTENT', confidence: 'high', toolId: 'translator', hubId: 'scan', extractedText: cleanIndic(commandRaw), label: 'AI Translator' };
+    }
+    // Telugu Document / Scam / Camera / Weather / Gardening / Wellness / Learning
+    if (/(?:స్కామ్|మోసం|అనుమానాస్పద)/u.test(commandRaw)) {
+      return { ...base, category: 'WEBSITE_NAVIGATION_INTENT', confidence: 'high', toolId: 'scam-check', hubId: 'scan', label: 'Scam Check' };
+    }
+    if (/(?:వాతావరణం|వెదర్)/u.test(commandRaw)) {
+      return { ...base, category: 'WEBSITE_NAVIGATION_INTENT', confidence: 'high', toolId: 'daily-info', hubId: 'today', label: 'Daily Information Center' };
+    }
+    if (/(?:మొక్క|గార్డెన్|తోట)/u.test(commandRaw)) {
+      return { ...base, category: 'WEBSITE_NAVIGATION_INTENT', confidence: 'high', toolId: 'gardening', hubId: 'home', label: 'Gardening Assistant' };
+    }
+    if (/(?:ఆరోగ్య|వెల్‌నెస్|నీరు|నిద్ర)/u.test(commandRaw)) {
+      return { ...base, category: 'WEBSITE_NAVIGATION_INTENT', confidence: 'high', toolId: 'wellness', hubId: 'home', label: 'Wellness Assistant' };
+    }
+    if (/(?:ధర|ప్రైస్|కొనాలి)/u.test(commandRaw)) {
+      return { ...base, category: 'WEBSITE_NAVIGATION_INTENT', confidence: 'high', toolId: 'price-finder', hubId: 'plan', label: 'Smart Price Finder' };
+    }
+    // Any other natural Telugu question → send directly to Global AI Assistant in Telugu!
+    return {
+      ...base,
+      category: 'GENERAL_AI_QUESTION',
+      confidence: 'high',
+      extractedText: commandRaw,
+      label: 'Global AI Assistant',
+    };
+  }
+
+  // 4c) Native HINDI natural-language intent recognition (preserves Devanagari script!)
+  if (/[\u0900-\u097F]/.test(commandRaw)) {
+    const cleanHindi = (s: string) =>
+      s
+        .replace(/[.,!?।;:"'()[\]{}]+/gu, ' ')
+        .replace(/\u200C|\u200D/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+    if (/(?:लाइब्रेरी|सहेजी|फ़ाइल|फाइल|दस्तावेज़)/u.test(commandRaw)) {
+      return { ...base, category: 'LIBRARY_INTENT', confidence: 'high', toolId: 'library', hubId: 'plan', label: 'My Library' };
+    }
+    if (/(?:समाचार|खबर|खबरें|न्यूज़|ताज़ा)/u.test(commandRaw)) {
+      return { ...base, category: 'NEWS_INTENT', confidence: 'high', toolId: 'live-news', hubId: 'today', label: 'Live News Center' };
+    }
+    if (/(?:बिरयानी|रेसिपी|खाना\s*बना|पका|सब्जी|डोसा|इडली|पनीर|पुलाव|पास्ता|पिज़्ज़ा|कैसे\s*बना)/u.test(commandRaw)) {
+      const cleanedDish = cleanHindi(
+        commandRaw.replace(
+          /(?:मुझे|कृपया|कैसे\s*बनाएं|कैसे\s*बनाएँ|कैसे\s*बनाते\s*हैं|बनाने\s*की\s*रेसिपी|बनाओ|बताओ|बताएँ|रेसिपी|दिखाएँ|की|का)/gu,
+          ' '
+        )
+      );
+      return {
+        ...base,
+        category: 'COOKING_INTENT',
+        confidence: 'high',
+        toolId: 'cooking',
+        hubId: 'home',
+        extractedDish: cleanedDish.length >= 2 ? cleanedDish : cleanHindi(commandRaw),
+        autoSubmit: true,
+        label: 'AI Cooking',
+      };
+    }
+    if (/(?:यात्रा|ट्रिप|घूमने|टूर|प्लान)/u.test(commandRaw)) {
+      const destRaw = cleanHindi(
+        commandRaw.replace(
+          /(?:मुझे|कृपया|यात्रा|ट्रिप|टूर|की\s*योजना\s*बनाएँ|प्लान\s*करें|प्लान|योजना|बनाएँ|बनाओ|दिखाएँ)/gu,
+          ' '
+        )
+      ).replace(/(?:\s+(?:की|का|के|को|में))+$/u, '').trim();
+      return {
+        ...base,
+        category: 'TRAVEL_INTENT',
+        confidence: 'high',
+        toolId: 'travel',
+        hubId: 'today',
+        extractedDestination: destRaw || cleanHindi(commandRaw),
+        extractedText: destRaw || cleanHindi(commandRaw),
+        autoSubmit: true,
+        label: 'AI Travel Assistant',
+      };
+    }
+    if (/(?:याद\s*दिला|टास्क|प्लानर|शेड्यूल)/u.test(commandRaw)) {
+      const taskText = cleanHindi(commandRaw.replace(/(?:मुझे|याद\s*दिलाना|याद\s*दिलाएँ|प्लानर\s*में\s*जोड़ें)/gu, ' '));
+      return { ...base, category: 'PLANNER_INTENT', confidence: 'high', toolId: 'planner', hubId: 'plan', extractedTaskTitle: taskText || cleanHindi(commandRaw), label: 'Daily Planner' };
+    }
+    if (/(?:खर्च|पैसे|बजट|बचत)/u.test(commandRaw)) {
+      return { ...base, category: 'MONEY_MANAGEMENT_INTENT', confidence: 'high', toolId: 'money', hubId: 'home', label: 'Money Management' };
+    }
+    if (/(?:अनुवाद|ट्रांसलेट)/u.test(commandRaw)) {
+      return { ...base, category: 'TRANSLATOR_INTENT', confidence: 'high', toolId: 'translator', hubId: 'scan', extractedText: cleanHindi(commandRaw), label: 'AI Translator' };
+    }
+    if (/(?:कीमत|दाम|प्राइस)/u.test(commandRaw)) {
+      return { ...base, category: 'WEBSITE_NAVIGATION_INTENT', confidence: 'high', toolId: 'price-finder', hubId: 'plan', label: 'Smart Price Finder' };
+    }
+    return {
+      ...base,
+      category: 'GENERAL_AI_QUESTION',
+      confidence: 'high',
+      extractedText: commandRaw,
+      label: 'Global AI Assistant',
     };
   }
 

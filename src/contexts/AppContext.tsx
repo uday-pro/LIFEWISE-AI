@@ -150,14 +150,44 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     root.classList.toggle('lw-reduced-motion', accessibility.reducedMotion);
   }, [language, accessibility]);
 
-  // Supabase Auth listener
+  // Supabase Auth listener + safe profile creation sync on sign-in
   useEffect(() => {
     if (!supabase) return;
+    const syncProfile = (u: User | null) => {
+      if (!u || !supabase) return;
+      supabase
+        .from('profiles')
+        .upsert(
+          {
+            id: u.id,
+            email: u.email ?? null,
+            full_name: String(u.user_metadata?.full_name || u.email?.split('@')[0] || 'User'),
+          },
+          { onConflict: 'id', ignoreDuplicates: true }
+        )
+        .then(() => {}, () => {});
+      supabase
+        .from('user_preferences')
+        .select('language')
+        .eq('user_id', u.id)
+        .maybeSingle()
+        .then(({ data }) => {
+          if (data?.language === 'en' || data?.language === 'te' || data?.language === 'hi') {
+            setLanguageState(data.language);
+          }
+        }, () => {});
+    };
     supabase.auth.getSession().then(({ data }) => {
-      setUser(data.session?.user ?? null);
+      const nextUser = data.session?.user ?? null;
+      setUser(nextUser);
+      if (nextUser) syncProfile(nextUser);
     });
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
-      setUser(session?.user ?? null);
+    const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
+      const nextUser = session?.user ?? null;
+      setUser(nextUser);
+      if (nextUser && (event === 'SIGNED_IN' || event === 'USER_UPDATED')) {
+        syncProfile(nextUser);
+      }
     });
     return () => {
       sub.subscription.unsubscribe();
@@ -232,7 +262,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const clearVoiceAutoStart = useCallback(() => setAssistantVoiceAutoStart(false), []);
 
-  const setLanguage = useCallback((lang: LanguageCode) => setLanguageState(lang), []);
+  const setLanguage = useCallback(
+    (lang: LanguageCode) => {
+      setLanguageState(lang);
+      if (supabase && user) {
+        supabase
+          .from('user_preferences')
+          .upsert({ user_id: user.id, language: lang }, { onConflict: 'user_id' })
+          .then(() => {}, () => {});
+      }
+    },
+    [user]
+  );
 
   const updateAccessibility = useCallback((patch: Partial<AccessibilitySettings>) => {
     setAccessibility((prev) => ({ ...prev, ...patch }));

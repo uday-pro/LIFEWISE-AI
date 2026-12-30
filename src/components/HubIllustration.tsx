@@ -61,6 +61,8 @@ export const HubIllustration: React.FC<HubIllustrationProps> = ({
   const robotShiftY = useSpring(useTransform(my, [-0.5, 0.5], [-12, 12]), { stiffness: 110, damping: 18 });
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    // Only tilt on real mouse movement — ignore touch drags so mobile vertical scrolling stays silky smooth
+    if (e.pointerType !== 'mouse') return;
     const rect = stageRef.current?.getBoundingClientRect();
     if (!rect) return;
     mx.set((e.clientX - rect.left) / rect.width - 0.5);
