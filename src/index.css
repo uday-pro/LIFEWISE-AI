@@ -146,6 +146,29 @@ html.lw-reduced-motion *::after {
   pointer-events: none;
 }
 
+/* Lighter mobile backdrop blur prevents Android/iOS GPU tile eviction & disappearing images */
+@media (max-width: 767px) {
+  .lw-glass {
+    backdrop-filter: blur(12px) saturate(125%);
+    -webkit-backdrop-filter: blur(12px) saturate(125%);
+  }
+
+  .lw-glass-panel {
+    backdrop-filter: blur(14px) saturate(130%);
+    -webkit-backdrop-filter: blur(14px) saturate(130%);
+  }
+
+  .lw-glass-dark {
+    backdrop-filter: blur(16px) saturate(130%);
+    -webkit-backdrop-filter: blur(16px) saturate(130%);
+  }
+
+  .lw-glass-card {
+    backdrop-filter: blur(10px) saturate(120%);
+    -webkit-backdrop-filter: blur(10px) saturate(120%);
+  }
+}
+
 @media (hover: hover) and (pointer: fine) {
   .lw-glass-card:hover {
     transform: translateY(-5px);

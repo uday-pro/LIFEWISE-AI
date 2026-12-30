@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import { createPortal } from 'react-dom';
 import { motion } from 'framer-motion';
 import { HUB_MAP, TOOLS } from '../data/hubs';
@@ -49,13 +49,7 @@ export const RobotCarrierTransition: React.FC<RobotCarrierTransitionProps> = ({
   descFor,
   toolLabelFor,
 }) => {
-  const [mounted, setMounted] = useState(phase !== 'idle');
-
-  useEffect(() => {
-    setMounted(phase !== 'idle');
-  }, [phase]);
-
-  if (!mounted || phase === 'idle' || typeof document === 'undefined') return null;
+  if (phase === 'idle' || typeof document === 'undefined') return null;
 
   const isOutgoing = phase === 'approach' || phase === 'lift' || phase === 'exit';
   const boardHubId = isOutgoing ? fromHub : toHub;
@@ -136,7 +130,7 @@ export const RobotCarrierTransition: React.FC<RobotCarrierTransitionProps> = ({
         initial={{ opacity: 0 }}
         animate={{ opacity: phase === 'place' ? 0 : 0.48 }}
         transition={{ duration: 0.22 }}
-        className="absolute inset-0 backdrop-blur-[5px]"
+        className="absolute inset-0 backdrop-blur-[2px] sm:backdrop-blur-[5px]"
         style={{
           background: `radial-gradient(ellipse 75% 65% at 50% 48%, ${boardHub.accentSoft} 0%, rgba(4,10,18,0.68) 82%)`,
         }}
@@ -195,7 +189,7 @@ export const RobotCarrierTransition: React.FC<RobotCarrierTransitionProps> = ({
             scale: boardScale,
           }}
           transition={transitionCfg}
-          className="relative z-10 w-full max-w-[1040px] min-h-[290px] sm:min-h-[410px] rounded-[2rem] overflow-hidden backdrop-blur-2xl"
+          className="relative z-10 w-full max-w-[1040px] min-h-[290px] sm:min-h-[410px] rounded-[2rem] overflow-hidden backdrop-blur-md sm:backdrop-blur-2xl"
           style={{
             background: `linear-gradient(145deg, ${boardHub.accentSoft} 0%, rgba(10,16,28,0.92) 55%, rgba(6,10,18,0.96) 100%)`,
             border: `1.5px solid ${boardHub.accentHex}aa`,
@@ -238,7 +232,7 @@ export const RobotCarrierTransition: React.FC<RobotCarrierTransitionProps> = ({
             {/* Mini Main Center 3D Diorama */}
             <div className="md:col-span-4 flex items-center justify-center">
               <div className="w-full max-w-[240px] sm:max-w-[300px] aspect-[4/3] rounded-2xl overflow-hidden border border-white/15 bg-black/35 shadow-2xl">
-                <img src={boardArt} alt="" draggable={false} className="w-full h-full object-cover" />
+                <img src={boardArt} alt="" draggable={false} loading="eager" decoding="async" className="w-full h-full object-cover" />
               </div>
             </div>
 

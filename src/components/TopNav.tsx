@@ -104,6 +104,7 @@ export const TopNav: React.FC = () => {
                   initial={{ opacity: 0, y: 8, scale: 0.96 }}
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: 6, scale: 0.96 }}
+                  data-no-swipe
                   className="lw-glass-dark absolute right-0 mt-2 w-44 rounded-2xl p-1.5 z-50"
                 >
                   {languages.map((code) => {
@@ -155,6 +156,7 @@ export const TopNav: React.FC = () => {
                   initial={{ opacity: 0, y: 8, scale: 0.96 }}
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: 6, scale: 0.96 }}
+                  data-no-swipe
                   className="lw-glass-dark absolute right-0 mt-2 w-64 rounded-2xl p-3 z-50 space-y-2"
                 >
                   <p className="text-xs font-bold uppercase tracking-wider text-white/60 px-1 pb-1">
@@ -237,6 +239,7 @@ export const TopNav: React.FC = () => {
             initial={{ opacity: 0, height: 0 }}
             animate={{ opacity: 1, height: 'auto' }}
             exit={{ opacity: 0, height: 0 }}
+            data-no-swipe
             className="lg:hidden lw-glass-dark mx-4 mb-2 rounded-2xl overflow-hidden"
           >
             <div className="p-2 grid grid-cols-2 gap-1.5">

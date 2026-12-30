@@ -75,6 +75,8 @@ export const LifewiseRobot: React.FC<LifewiseRobotProps> = ({
 
   const greetTimerRef = useRef<number | null>(null);
   const roamIndexRef = useRef(0);
+  const pressStartRef = useRef<{ x: number; y: number } | null>(null);
+  const draggedRef = useRef(false);
 
   // Track tab visibility to save CPU/GPU when hidden
   useEffect(() => {
@@ -195,9 +197,31 @@ export const LifewiseRobot: React.FC<LifewiseRobotProps> = ({
     };
   }, []);
 
-  // 4) Interactive click/tap response
+  // 4) Interactive click/tap response (ignored when user is swiping across the robot on mobile!)
+  const handlePointerDown = (e: React.PointerEvent) => {
+    if (!interactiveRoaming) return;
+    pressStartRef.current = { x: e.clientX, y: e.clientY };
+    draggedRef.current = false;
+  };
+
+  const handlePointerMove = (e: React.PointerEvent) => {
+    if (!interactiveRoaming || !pressStartRef.current) return;
+    if (
+      Math.abs(e.clientX - pressStartRef.current.x) > 10 ||
+      Math.abs(e.clientY - pressStartRef.current.y) > 10
+    ) {
+      draggedRef.current = true;
+    }
+  };
+
   const handleInteract = () => {
     if (!interactiveRoaming) return;
+    if (draggedRef.current) {
+      draggedRef.current = false;
+      pressStartRef.current = null;
+      return;
+    }
+    pressStartRef.current = null;
     setIsWavingClick(true);
     setRoamPos({ x: 0, y: -10, rotate: -6 });
     const msg =
@@ -217,6 +241,8 @@ export const LifewiseRobot: React.FC<LifewiseRobotProps> = ({
         interactiveRoaming ? 'pointer-events-auto cursor-pointer' : 'pointer-events-none'
       } ${className}`}
       style={{ width: size, height: size }}
+      onPointerDown={interactiveRoaming ? handlePointerDown : undefined}
+      onPointerMove={interactiveRoaming ? handlePointerMove : undefined}
       onClick={interactiveRoaming ? handleInteract : undefined}
       role={interactiveRoaming ? 'button' : undefined}
       aria-label={interactiveRoaming ? 'LIFEWISE AI robot companion — click for a greeting' : undefined}

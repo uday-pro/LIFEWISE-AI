@@ -40,7 +40,8 @@ export const Scene3DBackground: React.FC<Scene3DBackgroundProps> = ({
       return;
     }
 
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.75);
+    const isMobile = window.innerWidth < 768;
+    const dpr = Math.min(window.devicePixelRatio || 1, isMobile ? 1.25 : 1.75);
     renderer.setPixelRatio(dpr);
     renderer.setSize(container.clientWidth, container.clientHeight);
     renderer.setClearColor(0x000000, 0);
@@ -71,8 +72,8 @@ export const Scene3DBackground: React.FC<Scene3DBackgroundProps> = ({
     }
     const spriteTex = new THREE.CanvasTexture(spriteCanvas);
 
-    // 2. Volumetric 3D particle dust field
-    const count = window.innerWidth < 768 ? 90 : 180;
+    // 2. Volumetric 3D particle dust field (lighter count on mobile GPUs)
+    const count = isMobile ? 48 : 180;
     const positions = new Float32Array(count * 3);
     const speeds = new Float32Array(count);
 
@@ -149,10 +150,11 @@ export const Scene3DBackground: React.FC<Scene3DBackgroundProps> = ({
 
     scene.add(ringGroup);
 
-    // Mouse parallax target
+    // Mouse parallax target (strictly desktop mouse only)
     let mouseX = 0;
     let mouseY = 0;
     const onPointerMove = (e: PointerEvent) => {
+      if (e.pointerType !== 'mouse') return;
       mouseX = (e.clientX / window.innerWidth - 0.5) * 2;
       mouseY = (e.clientY / window.innerHeight - 0.5) * 2;
     };
@@ -169,9 +171,11 @@ export const Scene3DBackground: React.FC<Scene3DBackgroundProps> = ({
     window.addEventListener('resize', onResize);
 
     let rafId = 0;
+    let paused = typeof document !== 'undefined' && document.hidden;
     const clock = new THREE.Clock();
 
     const animate = () => {
+      if (paused) return;
       rafId = requestAnimationFrame(animate);
       const elapsed = clock.getElapsedTime();
 
@@ -206,10 +210,25 @@ export const Scene3DBackground: React.FC<Scene3DBackgroundProps> = ({
 
       renderer?.render(scene, camera);
     };
+
+    const onVisibility = () => {
+      if (document.hidden) {
+        paused = true;
+        cancelAnimationFrame(rafId);
+      } else {
+        paused = false;
+        clock.getDelta();
+        animate();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
     animate();
 
     return () => {
+      paused = true;
       cancelAnimationFrame(rafId);
+      document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('resize', onResize);
       pGeo.dispose();

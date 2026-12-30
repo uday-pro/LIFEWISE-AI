@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { motion } from 'framer-motion';
 import {
   ArrowRight,
   Check,
@@ -67,10 +67,19 @@ export const HubShowcase: React.FC = () => {
   activeHubRef.current = activeHub;
   blockedOverlayRef.current = Boolean(activeTool || assistantOpen || authModalOpen);
 
-  useEffect(() => {
-    const el = containerRef.current;
-    if (!el) return;
+  // Single shared hub navigation function — called by BOTH buttons AND mobile swipes!
+  const navigateStep = useCallback(
+    (delta: number) => {
+      const idx = HUBS.findIndex((h) => h.id === activeHubRef.current);
+      const nextIdx = (idx + delta + HUBS.length) % HUBS.length;
+      setActiveHub(HUBS[nextIdx].id);
+    },
+    [setActiveHub]
+  );
 
+  // Single unified document-level passive swipe listener so top, middle, and bottom screen swipes
+  // all behave identically and ALWAYS trigger the exact same `navigateStep(delta)` button transition!
+  useEffect(() => {
     const reset = () => {
       swipeStateRef.current = createIdleSwipeState();
     };
@@ -122,10 +131,8 @@ export const HubShowcase: React.FC = () => {
 
       const delta = resolveSwipeGesture(current, touch.clientX, touch.clientY, Date.now());
       if (delta !== 0) {
-        suppressClickUntilRef.current = Date.now() + 320;
-        const idx = HUBS.findIndex((h) => h.id === activeHubRef.current);
-        const nextIdx = (idx + delta + HUBS.length) % HUBS.length;
-        setActiveHub(HUBS[nextIdx].id);
+        suppressClickUntilRef.current = Date.now() + 340;
+        navigateStep(delta);
       }
     };
 
@@ -133,19 +140,18 @@ export const HubShowcase: React.FC = () => {
       reset();
     };
 
-    // Passive listeners guarantee native vertical scrolling is NEVER blocked or delayed
-    el.addEventListener('touchstart', onTouchStart, { passive: true });
-    el.addEventListener('touchmove', onTouchMove, { passive: true });
-    el.addEventListener('touchend', onTouchEnd, { passive: true });
-    el.addEventListener('touchcancel', onTouchCancel, { passive: true });
+    document.addEventListener('touchstart', onTouchStart, { passive: true });
+    document.addEventListener('touchmove', onTouchMove, { passive: true });
+    document.addEventListener('touchend', onTouchEnd, { passive: true });
+    document.addEventListener('touchcancel', onTouchCancel, { passive: true });
 
     return () => {
-      el.removeEventListener('touchstart', onTouchStart);
-      el.removeEventListener('touchmove', onTouchMove);
-      el.removeEventListener('touchend', onTouchEnd);
-      el.removeEventListener('touchcancel', onTouchCancel);
+      document.removeEventListener('touchstart', onTouchStart);
+      document.removeEventListener('touchmove', onTouchMove);
+      document.removeEventListener('touchend', onTouchEnd);
+      document.removeEventListener('touchcancel', onTouchCancel);
     };
-  }, [setActiveHub]);
+  }, [navigateStep]);
 
   const pointerDownPosRef = useRef<{ x: number; y: number } | null>(null);
   const movedDuringTouchRef = useRef(false);
@@ -231,9 +237,11 @@ export const HubShowcase: React.FC = () => {
         }, 720),
         window.setTimeout(() => setCarrierPhase('place'), 1080),
         window.setTimeout(() => {
+          // Clear safety watchdog immediately on normal completion so it can never fire mid-next-transition
+          clearCarrierTimers();
           setCarrierPhase('idle');
           transitioningRef.current = false;
-          // If user clicked another hub mid-transition, smoothly honor the latest click!
+          // If user swiped/clicked another hub mid-transition, smoothly honor ONLY the latest target!
           if (pendingHubRef.current && pendingHubRef.current !== toId) {
             const next = pendingHubRef.current;
             pendingHubRef.current = null;
@@ -241,7 +249,17 @@ export const HubShowcase: React.FC = () => {
           } else {
             pendingHubRef.current = null;
           }
-        }, 1360)
+        }, 1360),
+        // Safety watchdog: guarantees transition lock can NEVER stay stuck even if mobile tab backgrounds
+        window.setTimeout(() => {
+          if (transitioningRef.current) {
+            clearCarrierTimers();
+            setDisplayedHub(pendingHubRef.current || toId);
+            setCarrierPhase('idle');
+            transitioningRef.current = false;
+            pendingHubRef.current = null;
+          }
+        }, 2200)
       );
     };
 
@@ -282,12 +300,6 @@ export const HubShowcase: React.FC = () => {
       setElevatedTool(null);
       window.setTimeout(() => setRobotLaunch(null), 160);
     }, 280);
-  };
-
-  const navigateStep = (delta: number) => {
-    const idx = HUBS.findIndex((h) => h.id === activeHub);
-    const nextIdx = (idx + delta + HUBS.length) % HUBS.length;
-    setActiveHub(HUBS[nextIdx].id);
   };
 
   // Extra quick rows in Plan & Save right panel
@@ -333,16 +345,17 @@ export const HubShowcase: React.FC = () => {
         toolLabelFor={(k) => t(k)}
       />
 
-      {/* CINEMATIC HERO SECTION — fades gently while robot carries boards */}
-      <AnimatePresence mode="wait">
-        <motion.section
-          key={hub.id}
-          initial={{ opacity: accessibility.reducedMotion ? 0 : 0.2 }}
-          animate={{ opacity: carrierPhase === 'lift' || carrierPhase === 'exit' || carrierPhase === 'enter' ? 0.14 : 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: accessibility.reducedMotion ? 0.18 : 0.28, ease: [0.22, 1, 0.36, 1] }}
-          className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-6 items-center min-h-[calc(100svh-180px)]"
-        >
+      {/* CINEMATIC HERO SECTION — stays mounted & visible (no blank AnimatePresence exit gap!) */}
+      <motion.section
+        animate={{
+          opacity:
+            carrierPhase === 'lift' || carrierPhase === 'exit'
+              ? 0.55
+              : 1,
+        }}
+        transition={{ duration: accessibility.reducedMotion ? 0.12 : 0.22, ease: [0.22, 1, 0.36, 1] }}
+        className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-6 items-center min-h-[calc(100svh-180px)]"
+      >
           {/* LEFT COLUMN: Title, Tagline, Description, Pills, Stat */}
           <div className="lg:col-span-4 space-y-5 order-2 lg:order-1">
             <div className="inline-flex items-center gap-2 text-[11px] sm:text-xs font-bold tracking-[0.16em] uppercase text-white/75">
@@ -483,7 +496,6 @@ export const HubShowcase: React.FC = () => {
             </div>
           </div>
         </motion.section>
-      </AnimatePresence>
 
       {/* BOTTOM HUB DOT CAROUSEL CONTROLS */}
       <div className="mt-4 mb-16 flex flex-col sm:flex-row items-center justify-center gap-4 relative">
@@ -546,10 +558,9 @@ export const HubShowcase: React.FC = () => {
       {/* BELOW-THE-FOLD: PREMIUM FEATURE CARDS FOR ACTIVE HUB */}
       <motion.section
         key={`cards-${hub.id}`}
-        initial={{ opacity: 0, y: 24 }}
-        whileInView={{ opacity: 1, y: 0 }}
-        viewport={{ once: true, amount: 0.15 }}
-        transition={{ duration: 0.45 }}
+        initial={{ opacity: 0.92, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: accessibility.reducedMotion ? 0.12 : 0.28, ease: [0.22, 1, 0.36, 1] }}
         className="space-y-6"
       >
         <div className="flex flex-wrap items-end justify-between gap-4">
@@ -580,15 +591,13 @@ export const HubShowcase: React.FC = () => {
               <motion.button
                 key={toolId}
                 type="button"
-                initial={{ opacity: 0, y: 18 }}
-                whileInView={{ opacity: 1, y: 0 }}
+                initial={{ opacity: 0.94, y: 10 }}
                 animate={
                   elevatedTool === toolId
-                    ? { scale: 1.035, y: -6, rotateX: 4 }
-                    : { scale: 1, y: 0, rotateX: 0 }
+                    ? { opacity: 1, scale: 1.035, y: -6, rotateX: 4 }
+                    : { opacity: 1, scale: 1, y: 0, rotateX: 0 }
                 }
-                viewport={{ once: true }}
-                transition={{ delay: elevatedTool === toolId ? 0 : idx * 0.06, duration: elevatedTool === toolId ? 0.18 : 0.35 }}
+                transition={{ delay: elevatedTool === toolId ? 0 : idx * 0.03, duration: elevatedTool === toolId ? 0.18 : 0.25 }}
                 onClick={(e) => {
                   const targetEl = e.currentTarget;
                   guardTap(() => launchFeatureWithRobot(toolId, targetEl));
