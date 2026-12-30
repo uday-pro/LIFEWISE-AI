@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { motion } from 'framer-motion';
 import {
   ArrowRight,
@@ -17,14 +18,6 @@ import { HubTransitionOverlay } from './HubTransitionOverlay';
 import { RobotCarrierTransition, type CarrierPhase } from './RobotCarrierTransition';
 import { RobotFeatureLauncher, type RobotLaunchTarget } from './RobotFeatureLauncher';
 import { ToolIcon } from './ToolIcon';
-import {
-  createIdleSwipeState,
-  resolveSwipeGesture,
-  shouldIgnoreSwipeTarget,
-  startSwipeGesture,
-  updateSwipeGesture,
-  type SwipeState,
-} from '../services/mobileSwipe';
 
 export const HubShowcase: React.FC = () => {
   const {
@@ -57,101 +50,20 @@ export const HubShowcase: React.FC = () => {
   const transitioningRef = useRef(false);
   const pendingHubRef = useRef<HubId | null>(null);
 
-  // Passive scroll-vs-tap guard + mobile-only smart horizontal swipe navigation
-  const containerRef = useRef<HTMLDivElement>(null);
-  const swipeStateRef = useRef<SwipeState>(createIdleSwipeState());
-  const suppressClickUntilRef = useRef<number>(0);
+  // Passive scroll-vs-tap guard only (ZERO swipe/gesture hub navigation — buttons only!)
   const activeHubRef = useRef<HubId>(activeHub);
-  const blockedOverlayRef = useRef<boolean>(false);
-
   activeHubRef.current = activeHub;
-  blockedOverlayRef.current = Boolean(activeTool || assistantOpen || authModalOpen);
 
-  // Single shared hub navigation function — called by BOTH buttons AND mobile swipes!
   const navigateStep = useCallback(
     (delta: number) => {
       const idx = HUBS.findIndex((h) => h.id === activeHubRef.current);
       const nextIdx = (idx + delta + HUBS.length) % HUBS.length;
-      setActiveHub(HUBS[nextIdx].id);
+      const nextHub = HUBS[nextIdx].id;
+      activeHubRef.current = nextHub;
+      setActiveHub(nextHub);
     },
     [setActiveHub]
   );
-
-  // Single unified document-level passive swipe listener so top, middle, and bottom screen swipes
-  // all behave identically and ALWAYS trigger the exact same `navigateStep(delta)` button transition!
-  useEffect(() => {
-    const reset = () => {
-      swipeStateRef.current = createIdleSwipeState();
-    };
-
-    const onTouchStart = (e: TouchEvent) => {
-      if (blockedOverlayRef.current || transitioningRef.current) {
-        reset();
-        return;
-      }
-      if (shouldIgnoreSwipeTarget(e.target)) {
-        reset();
-        return;
-      }
-      const touch = e.touches[0];
-      if (!touch) {
-        reset();
-        return;
-      }
-      swipeStateRef.current = startSwipeGesture(
-        touch.clientX,
-        touch.clientY,
-        Date.now(),
-        window.innerWidth,
-        e.touches.length
-      );
-    };
-
-    const onTouchMove = (e: TouchEvent) => {
-      if (!swipeStateRef.current.active) return;
-      const touch = e.touches[0];
-      if (!touch) {
-        reset();
-        return;
-      }
-      swipeStateRef.current = updateSwipeGesture(
-        swipeStateRef.current,
-        touch.clientX,
-        touch.clientY,
-        e.touches.length
-      );
-    };
-
-    const onTouchEnd = (e: TouchEvent) => {
-      const current = swipeStateRef.current;
-      reset();
-      if (!current.active || blockedOverlayRef.current || transitioningRef.current) return;
-      const touch = e.changedTouches[0];
-      if (!touch) return;
-
-      const delta = resolveSwipeGesture(current, touch.clientX, touch.clientY, Date.now());
-      if (delta !== 0) {
-        suppressClickUntilRef.current = Date.now() + 340;
-        navigateStep(delta);
-      }
-    };
-
-    const onTouchCancel = () => {
-      reset();
-    };
-
-    document.addEventListener('touchstart', onTouchStart, { passive: true });
-    document.addEventListener('touchmove', onTouchMove, { passive: true });
-    document.addEventListener('touchend', onTouchEnd, { passive: true });
-    document.addEventListener('touchcancel', onTouchCancel, { passive: true });
-
-    return () => {
-      document.removeEventListener('touchstart', onTouchStart);
-      document.removeEventListener('touchmove', onTouchMove);
-      document.removeEventListener('touchend', onTouchEnd);
-      document.removeEventListener('touchcancel', onTouchCancel);
-    };
-  }, [navigateStep]);
 
   const pointerDownPosRef = useRef<{ x: number; y: number } | null>(null);
   const movedDuringTouchRef = useRef(false);
@@ -176,7 +88,7 @@ export const HubShowcase: React.FC = () => {
   };
 
   const guardTap = (action: () => void) => {
-    if (movedDuringTouchRef.current || Date.now() < suppressClickUntilRef.current) {
+    if (movedDuringTouchRef.current) {
       movedDuringTouchRef.current = false;
       pointerDownPosRef.current = null;
       return;
@@ -320,14 +232,45 @@ export const HubShowcase: React.FC = () => {
     },
   ];
 
+  const hideMobileSideArrows = Boolean(activeTool || assistantOpen || authModalOpen);
+
   return (
     <div
-      ref={containerRef}
-      className="relative z-10 mx-auto max-w-[1440px] px-4 sm:px-8 pt-2 pb-24"
+      className="relative z-10 mx-auto max-w-[1440px] px-11 sm:px-12 md:px-8 pt-2 pb-24"
       style={{ touchAction: 'pan-y pinch-zoom' }}
       onPointerDownCapture={handlePointerDownCapture}
       onPointerMoveCapture={handlePointerMoveCapture}
     >
+      {/* Mobile-only Left/Right Hub Navigation Buttons — portaled to body, FIXED at exact vertical center (50vh) */}
+      {typeof document !== 'undefined' &&
+        !hideMobileSideArrows &&
+        createPortal(
+          <>
+            <button
+              type="button"
+              onClick={() => navigateStep(-1)}
+              aria-label="Previous Hub"
+              className="md:hidden fixed top-1/2 -translate-y-1/2 z-30 w-9 h-9 rounded-full border border-white/25 bg-black/40 active:bg-black/65 active:scale-95 backdrop-blur-md flex items-center justify-center text-white shadow-[0_8px_24px_rgba(0,0,0,0.45)] cursor-pointer transition-transform"
+              style={{
+                left: 'max(4px, env(safe-area-inset-left))',
+              }}
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => navigateStep(1)}
+              aria-label="Next Hub"
+              className="md:hidden fixed top-1/2 -translate-y-1/2 z-30 w-9 h-9 rounded-full border border-white/25 bg-black/40 active:bg-black/65 active:scale-95 backdrop-blur-md flex items-center justify-center text-white shadow-[0_8px_24px_rgba(0,0,0,0.45)] cursor-pointer transition-transform"
+              style={{
+                right: 'max(4px, env(safe-area-inset-right))',
+              }}
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </>,
+          document.body
+        )}
       {/* Robot Feature-Opening Interaction Overlay */}
       <RobotFeatureLauncher launch={robotLaunch} />
       {/* Hub-specific one-shot cinematic light transition overlay */}
@@ -504,7 +447,7 @@ export const HubShowcase: React.FC = () => {
             type="button"
             onClick={() => guardTap(() => navigateStep(-1))}
             aria-label="Previous Hub"
-            className="w-9 h-9 rounded-full border border-white/25 bg-white/8 hover:bg-white/18 flex items-center justify-center text-white transition cursor-pointer"
+            className="hidden md:inline-flex w-9 h-9 rounded-full border border-white/25 bg-white/8 hover:bg-white/18 items-center justify-center text-white transition cursor-pointer"
           >
             <ChevronLeft className="w-4 h-4" />
           </button>
@@ -543,7 +486,7 @@ export const HubShowcase: React.FC = () => {
             type="button"
             onClick={() => guardTap(() => navigateStep(1))}
             aria-label="Next Hub"
-            className="w-9 h-9 rounded-full border border-white/25 bg-white/8 hover:bg-white/18 flex items-center justify-center text-white transition cursor-pointer"
+            className="hidden md:inline-flex w-9 h-9 rounded-full border border-white/25 bg-white/8 hover:bg-white/18 items-center justify-center text-white transition cursor-pointer"
           >
             <ChevronRight className="w-4 h-4" />
           </button>
