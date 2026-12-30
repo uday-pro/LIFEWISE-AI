@@ -17,12 +17,23 @@ import { HubTransitionOverlay } from './HubTransitionOverlay';
 import { RobotCarrierTransition, type CarrierPhase } from './RobotCarrierTransition';
 import { RobotFeatureLauncher, type RobotLaunchTarget } from './RobotFeatureLauncher';
 import { ToolIcon } from './ToolIcon';
+import {
+  createIdleSwipeState,
+  resolveSwipeGesture,
+  shouldIgnoreSwipeTarget,
+  startSwipeGesture,
+  updateSwipeGesture,
+  type SwipeState,
+} from '../services/mobileSwipe';
 
 export const HubShowcase: React.FC = () => {
   const {
     activeHub,
     setActiveHub,
     openTool,
+    activeTool,
+    assistantOpen,
+    authModalOpen,
     robotMood,
     t,
     accessibility,
@@ -46,7 +57,96 @@ export const HubShowcase: React.FC = () => {
   const transitioningRef = useRef(false);
   const pendingHubRef = useRef<HubId | null>(null);
 
-  // Passive scroll-vs-tap guard: ensures vertical scrolling on mobile NEVER triggers accidental hub/card clicks
+  // Passive scroll-vs-tap guard + mobile-only smart horizontal swipe navigation
+  const containerRef = useRef<HTMLDivElement>(null);
+  const swipeStateRef = useRef<SwipeState>(createIdleSwipeState());
+  const suppressClickUntilRef = useRef<number>(0);
+  const activeHubRef = useRef<HubId>(activeHub);
+  const blockedOverlayRef = useRef<boolean>(false);
+
+  activeHubRef.current = activeHub;
+  blockedOverlayRef.current = Boolean(activeTool || assistantOpen || authModalOpen);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    const reset = () => {
+      swipeStateRef.current = createIdleSwipeState();
+    };
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (blockedOverlayRef.current || transitioningRef.current) {
+        reset();
+        return;
+      }
+      if (shouldIgnoreSwipeTarget(e.target)) {
+        reset();
+        return;
+      }
+      const touch = e.touches[0];
+      if (!touch) {
+        reset();
+        return;
+      }
+      swipeStateRef.current = startSwipeGesture(
+        touch.clientX,
+        touch.clientY,
+        Date.now(),
+        window.innerWidth,
+        e.touches.length
+      );
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (!swipeStateRef.current.active) return;
+      const touch = e.touches[0];
+      if (!touch) {
+        reset();
+        return;
+      }
+      swipeStateRef.current = updateSwipeGesture(
+        swipeStateRef.current,
+        touch.clientX,
+        touch.clientY,
+        e.touches.length
+      );
+    };
+
+    const onTouchEnd = (e: TouchEvent) => {
+      const current = swipeStateRef.current;
+      reset();
+      if (!current.active || blockedOverlayRef.current || transitioningRef.current) return;
+      const touch = e.changedTouches[0];
+      if (!touch) return;
+
+      const delta = resolveSwipeGesture(current, touch.clientX, touch.clientY, Date.now());
+      if (delta !== 0) {
+        suppressClickUntilRef.current = Date.now() + 320;
+        const idx = HUBS.findIndex((h) => h.id === activeHubRef.current);
+        const nextIdx = (idx + delta + HUBS.length) % HUBS.length;
+        setActiveHub(HUBS[nextIdx].id);
+      }
+    };
+
+    const onTouchCancel = () => {
+      reset();
+    };
+
+    // Passive listeners guarantee native vertical scrolling is NEVER blocked or delayed
+    el.addEventListener('touchstart', onTouchStart, { passive: true });
+    el.addEventListener('touchmove', onTouchMove, { passive: true });
+    el.addEventListener('touchend', onTouchEnd, { passive: true });
+    el.addEventListener('touchcancel', onTouchCancel, { passive: true });
+
+    return () => {
+      el.removeEventListener('touchstart', onTouchStart);
+      el.removeEventListener('touchmove', onTouchMove);
+      el.removeEventListener('touchend', onTouchEnd);
+      el.removeEventListener('touchcancel', onTouchCancel);
+    };
+  }, [setActiveHub]);
+
   const pointerDownPosRef = useRef<{ x: number; y: number } | null>(null);
   const movedDuringTouchRef = useRef(false);
 
@@ -70,7 +170,7 @@ export const HubShowcase: React.FC = () => {
   };
 
   const guardTap = (action: () => void) => {
-    if (movedDuringTouchRef.current) {
+    if (movedDuringTouchRef.current || Date.now() < suppressClickUntilRef.current) {
       movedDuringTouchRef.current = false;
       pointerDownPosRef.current = null;
       return;
@@ -210,6 +310,7 @@ export const HubShowcase: React.FC = () => {
 
   return (
     <div
+      ref={containerRef}
       className="relative z-10 mx-auto max-w-[1440px] px-4 sm:px-8 pt-2 pb-24"
       style={{ touchAction: 'pan-y pinch-zoom' }}
       onPointerDownCapture={handlePointerDownCapture}
